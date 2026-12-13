@@ -248,7 +248,7 @@ duckboost_interval_to_sql(model VARCHAR, table_name VARCHAR, feature_columns VAR
 
 :::::
 
-Fit quantiles at `alpha/2`, `0.5`, and `1-alpha/2` on training rows. Finalize tuning before passing a held-out calibration set to the aggregate. The three predictions are sorted before calibration and scoring. For each calibration row the score is `greatest(lower-y, y-upper)`. The correction is the order statistic at one-based rank `ceil((n+1)*(1-alpha))`. Insufficient calibration rows raise an error. Prediction subtracts the signed correction from the lower bound and adds it to the upper bound. A negative correction can produce an empty interval. Split conformal coverage is marginal under exchangeability. [Runnable calibration and export example](vignettes/prediction-intervals.qmd)
+Fit quantiles at `alpha/2`, `0.5`, and `1-alpha/2` on training rows. Finalize tuning before passing a held-out calibration set to the aggregate. The three predictions are sorted before calibration and scoring. For each calibration row the score is `greatest(lower-y, y-upper)`. The correction is the order statistic at one-based rank `ceil((n+1)*(1-alpha))`. Insufficient calibration rows raise an error. Prediction subtracts the signed correction from the lower bound and adds it to the upper bound. A negative correction can produce an empty interval. Split conformal coverage is marginal under exchangeability. [Runnable calibration and export example](vignettes/prediction-intervals.qmd) · [Compare widths at matched coverage](vignettes/prediction-intervals.qmd#matched-coverage)
 
 ## `duckboost_predict`
 

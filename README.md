@@ -17,7 +17,7 @@ Standalone [extension-template](https://github.com/duckdb/extension-template) re
 
 ## Try it
 
-On a stock DuckDB 2.0.1 client, the community install picks up the version deployed for your platform. Check both version fields before running the 0.1.0 examples.
+On a stock DuckDB 2.0.1 client, the community install picks up the version deployed for your platform. Check both version fields. The interval and raw-column examples require duckboost 0.1.0 or later.
 
 ```sql
 INSTALL duckboost FROM community;
@@ -80,12 +80,18 @@ SELECT duckboost_to_sql_raw(model, 'customers', MAP {'keep_columns':'id'}) FROM 
 
 For uncertainty estimates, use three quantile fits and a separate calibration set. Save the result of `duckboost_calibrate_interval` and export all three predictions with `duckboost_interval_to_sql`. [Prediction intervals](https://javorraca.github.io/duckboost/vignettes/prediction-intervals.html)
 
+[Compare interval widths at matched coverage](https://javorraca.github.io/duckboost/vignettes/prediction-intervals.html#matched-coverage) against a grouped median. The [standalone SQL](site/examples/interval-widths.sql) reports the effect of calibration on a test set, then compares widths at the same observed coverage. Use the second result for analysis only. From the repository root, run the example in a fresh session with duckboost installed.
+
+```sh
+duckdb -bail < site/examples/interval-widths.sql
+```
+
 ### Build from source (optional)
 
 For contributors or custom builds you need `git`, a C++17 compiler, `cmake`, and `make` (optional: `ninja`):
 
 ```bash
-git clone --branch v0.1.0 --recurse-submodules https://github.com/JavOrraca/duckboost.git
+git clone --branch v0.1.1 --recurse-submodules https://github.com/JavOrraca/duckboost.git
 cd duckboost
 make
 ./build/release/duckdb -unsigned

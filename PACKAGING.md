@@ -161,9 +161,9 @@ Unreleased changes go under `## X.Y.Z (unreleased)` at the top of
 
    ```bash
    git switch main && git pull
-   git tag -a v0.1.0 "$release_commit" -m "duckboost 0.1.0"
-   git push origin v0.1.0
-   gh release create v0.1.0 --title "duckboost 0.1.0" --verify-tag --latest --notes-file "$release_notes_file"
+   git tag -a v0.1.1 "$release_commit" -m "duckboost 0.1.1"
+   git push origin v0.1.1
+   gh release create v0.1.1 --title "duckboost 0.1.1" --verify-tag --latest --notes-file "$release_notes_file"
    ```
 
 3. Confirm:

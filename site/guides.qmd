@@ -78,7 +78,7 @@ format:
       </div>
       <ul class="guide-list">
         <li><a href="vignettes/train-predict-export.html"><strong>Turn fitted trees into SQL</strong><span>Measure error on a holdout, export the trees, and check that plain SQL reproduces the model’s predictions in a fresh session.</span></a></li>
-        <li><a href="vignettes/prediction-intervals.html"><strong>Calibrate prediction intervals</strong><span>Fit three quantiles, use a separate fold to calibrate the interval, and score new rows with lower, median and upper estimates.</span></a></li>
+        <li><a href="vignettes/prediction-intervals.html"><strong>Calibrate prediction intervals</strong><span>Fit three quantiles, calibrate on a separate fold and compare interval widths at matched coverage.</span></a></li>
         <li><a href="vignettes/import-dumps.html"><strong>Score a model trained elsewhere</strong><span>Import an XGBoost JSON dump, a LightGBM text model or a CatBoost JSON model and inspect its predictions in DuckDB.</span></a></li>
       </ul>
     </section>
