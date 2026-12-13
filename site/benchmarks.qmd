@@ -4,6 +4,8 @@ title: "Training and SQL export benchmarks"
 
 ## duckboost 0.1.0 on DuckDB 2.0.1 LTS
 
+Would a faster fit change your predictions? On the 200,000-row regression task with eight threads, training took **2.83 seconds** with the release versus **5.51 seconds** with the baseline. Error on unseen rows rose slightly. On the wider dataset the release was both faster and more accurate. Start with the table closest to your data and compare error alongside time.
+
 Four trainer revisions ran on the same Apple M2 with 24 GiB of RAM, using the stock DuckDB 2.0.1 CLI. Each configuration ran three times in fresh processes. The table cells show median training seconds and peak process memory in MiB. Lower values are better for RMSE and log loss.
 
 The standard workload uses 200,000 rows with four categorical and eight numeric features. The wide regression workload uses 50,000 rows with 32 numeric features. Each wide feature has approximately 48% zeros, 48% ones and a long tail. The target depends on whether each of the first three features is positive. All fits use seed 7, an untouched 20% hash holdout, 80 trees, depth 5 and at most 64 numeric cutpoints.

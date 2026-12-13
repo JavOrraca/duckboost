@@ -12,6 +12,7 @@ website:
   # no trailing slash: Quarto joins it with the leading "/" of project-relative image paths
   site-url: https://javorraca.github.io/duckboost
   repo-url: https://github.com/JavOrraca/duckboost
+  repo-subdir: site
   repo-actions: [edit, issue]
   favicon: field-guide/assets/favicon.png
   image: /field-guide/assets/share.png

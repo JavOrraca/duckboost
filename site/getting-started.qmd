@@ -1,10 +1,13 @@
 ---
 title: "Getting started"
+description: "Use duckboost in DuckDB to predict a penguin’s body mass, compare the estimate with its measured mass and read the training error in grams."
 ---
 
-duckboost 0.1.1 targets **DuckDB 2.0.1 LTS**. Start with a stock 2.0.1 CLI or client.
+How close can you get to a penguin’s weight without a scale? Use the [Palmer penguins](https://allisonhorst.github.io/palmerpenguins/) measurements to train a model in SQL, then compare its predictions with the recorded weights.
 
 ## 1. Install and load
+
+Start a fresh **DuckDB 2.0.1 LTS** session and run the SQL blocks in order. Install duckboost once and load it each time you open a new session.
 
 ```sql
 INSTALL duckboost FROM community;
@@ -13,93 +16,48 @@ SELECT version() AS engine, extension_version
 FROM duckdb_extensions() WHERE extension_name = 'duckboost' AND loaded;
 ```
 
-The interval and raw-column examples work with duckboost 0.1.0 or later. Community availability depends on the engine and platform. If the package is still being deployed, the tagged source build below provides the same functions.
-
-Confirm the backends this binary can train or import:
-
-```sql
-SELECT backend, training_supported, notes
-FROM duckboost_backends()
-ORDER BY backend;
-```
-
-```{python}
-#| echo: false
-#| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD duckboost;
-SELECT backend, training_supported, notes
-FROM duckboost_backends()
-ORDER BY backend;
-""")
-```
-
-`training_supported` is true only for backends this binary can train in-process. Community builds enable the native histogram trainer (pass `backend = 'native'` in train options; model JSON may still say `"reference"`). XGBoost, LightGBM, and CatBoost stay import-only unless you linked the vendor libraries — see the README build notes.
+The first column shows your DuckDB version. The second shows the installed duckboost version. The interval and raw-column guides require duckboost 0.1.0 or later. If your platform still serves an older version, you can [build 0.1.1 from source](#build-from-source-optional).
 
 ## 2. First model
 
-Train a small body-mass regression on the [Palmer penguins](https://allisonhorst.github.io/palmerpenguins/) data. Named features, an explicit target, and training RMSE show the usual loop: table → feature list → `duckboost_train` → metric.
+### Prepare the measurements
 
-The SQL below loads the public CSV over HTTPS (`httpfs` autoloads on released DuckDB). Each block on this site starts a new in-memory database.
+The **target** is the value you want to predict, `body_mass_g`. Keep it separate from the four **features** the model can use to make a prediction. The list holds bill length, bill depth, flipper length and a number encoding sex (1 for male, 0 for female).
 
 ```{python}
 #| echo: false
 #| output: asis
 from _helpers.duckrun import show
 
-show("""
-LOAD duckboost;
-
+load_sql = "LOAD duckboost;\n"
+penguins_sql = """
 CREATE TABLE penguins AS
 SELECT
   body_mass_g::DOUBLE AS body_mass_g,
   [bill_length_mm, bill_depth_mm, flipper_length_mm, (sex = 'male')::DOUBLE] AS features
-FROM read_csv('https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv', nullstr = 'NA')
+FROM read_csv(
+  'https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv',
+  nullstr = 'NA'
+)
 WHERE body_mass_g IS NOT NULL
   AND bill_length_mm IS NOT NULL
   AND sex IS NOT NULL;
-
-CREATE TABLE models AS
-SELECT duckboost_train(
-  body_mass_g, features,
-  MAP {
-    'backend': 'native',
-    'n_estimators': '40',
-    'max_depth': '3',
-    'learning_rate': '0.15',
-    'feature_names': 'bill_length_mm,bill_depth_mm,flipper_length_mm,male'
-  }
-) AS model
-FROM penguins;
-
-SELECT round(duckboost_evaluate_agg(
-  model, body_mass_g, features, MAP {'metric': 'rmse'}
-), 1) AS rmse_g
-FROM models, penguins;
-""")
+"""
+show(penguins_sql + """
+SELECT count(*) AS training_birds FROM penguins;
+""", setup=load_sql)
 ```
 
-A few predictions next to the measured mass:
+If DuckDB cannot load `httpfs` to read the HTTPS URL, [download the same penguins CSV](https://github.com/JavOrraca/duckboost/blob/v0.1.1/data/penguins.csv) and replace the URL in `read_csv` with the path to your copy. Keep `nullstr = 'NA'` so DuckDB recognizes missing values.
+
+### Fit the model and check five predictions
+
+`duckboost_train` combines the 333 rows into a single model with 40 trees. Each new tree learns to correct some of the model’s remaining errors. The `models` table holds one row, so pairing it with `penguins` lets `duckboost_predict` use the same model for every bird.
 
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD duckboost;
-
-CREATE TABLE penguins AS
-SELECT
-  body_mass_g::DOUBLE AS body_mass_g,
-  [bill_length_mm, bill_depth_mm, flipper_length_mm, (sex = 'male')::DOUBLE] AS features
-FROM read_csv('https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv', nullstr = 'NA')
-WHERE body_mass_g IS NOT NULL
-  AND bill_length_mm IS NOT NULL
-  AND sex IS NOT NULL;
-
+fit_sql = """
 CREATE TABLE models AS
 SELECT duckboost_train(
   body_mass_g, features,
@@ -112,19 +70,62 @@ SELECT duckboost_train(
   }
 ) AS model
 FROM penguins;
-
+"""
+show(fit_sql + """
 SELECT
   round(body_mass_g, 0) AS body_mass_g,
   round(duckboost_predict(model, features), 0) AS pred_g
 FROM models, penguins
-ORDER BY body_mass_g
+ORDER BY body_mass_g, pred_g
 LIMIT 5;
-""")
+""", setup=load_sql + penguins_sql)
 ```
+
+The lightest bird weighed **2,700 g**. The model predicted **3,140 g**, an overestimate of **440 g**. Sorting by mass puts the five lightest birds first. How large are the errors across the whole table?
+
+### Measure the training error
+
+```{python}
+#| echo: false
+#| output: asis
+show("""
+SELECT round(duckboost_evaluate_agg(
+  model, body_mass_g, features, MAP {'metric': 'rmse'}
+), 1) AS rmse_g
+FROM models, penguins;
+""", setup=load_sql + penguins_sql + fit_sql)
+```
+
+The **root mean squared error (RMSE)** is **224.4 g**. This calculation squares each error, averages the squares and takes the square root. Larger misses count more, and the result is back in grams.
+
+All 333 birds contributed to training, so this number can be optimistic. To estimate error on new birds, [set aside test rows before training](vignettes/split-and-preprocess.qmd). The [grouped models example](vignettes/grouped-models.qmd) does this for each species and checks whether the model beats a simple guess based on the average weight of the training birds.
+
+## Next steps
+
+- [Train, predict and export](vignettes/train-predict-export.qmd) to run the model as plain SQL in another DuckDB session.
+- [Compare delivery windows](vignettes/prediction-intervals.qmd) to see how often a prediction interval contains the actual delivery time.
+- [Explore the native trainer](vignettes/native-trainer.qmd) to include categorical features and inspect which measurements the trees use.
+- [Try classification with iris and penguins](vignettes/datasets.qmd) to predict a species.
+
+::: {.callout-note collapse="true"}
+## Which trainers are available?
+
+```{python}
+#| echo: false
+#| output: asis
+show("""
+SELECT backend, training_supported
+FROM duckboost_backends()
+ORDER BY backend;
+""", setup=load_sql)
+```
+
+The `reference` row is the native trainer you just used. In a community build you can also import models trained by XGBoost, LightGBM or CatBoost. Training with XGBoost or LightGBM inside DuckDB requires a [custom build](https://github.com/JavOrraca/duckboost/blob/v0.1.1/PACKAGING.md#native-trainer-flags).
+:::
 
 ## Build from source (optional)
 
-Use this path when contributing to duckboost, debugging, or building with optional vendor trainers.
+Build the tagged release if the community package is unavailable for your platform or you need a custom build.
 
 ### Prerequisites
 
@@ -142,19 +143,19 @@ cd duckboost
 make
 ```
 
-If you already cloned without submodules:
+If you already cloned without submodules, run these commands in the repository instead.
 
 ```bash
 git submodule update --init --recursive
 make
 ```
 
-`make` produces:
+The build produces two files you can use.
 
 - `./build/release/duckdb` — CLI with duckboost **statically linked**
 - `./build/release/extension/duckboost/duckboost.duckdb_extension` — loadable extension file
 
-Optional: `GEN=ninja make` if Ninja is installed. `make test` runs the SQL tests under `test/sql/`.
+If you have Ninja, you can use `GEN=ninja make`. `make test` runs the SQL tests under `test/sql/`.
 
 ### Open the shell
 
@@ -166,18 +167,10 @@ Optional: `GEN=ninja make` if Ninja is installed. `make test` runs the SQL tests
 LOAD duckboost;
 ```
 
-From a checkout, you can also load penguins offline with `read_csv('data/penguins.csv', nullstr = 'NA')` instead of the HTTPS URL.
+Continue with the [first model](#first-model). From the repository root, `read_csv('data/penguins.csv', nullstr = 'NA')` loads the bundled data offline.
 
-To load the `.duckdb_extension` into a **different** DuckDB 2.0.1 shell (not this repo’s binary), build that shell from the same `duckdb` submodule commit:
+To use the extension file in a **different** DuckDB 2.0.1 shell, build that shell from the same `duckdb` submodule commit and load the file by path.
 
 ```sql
 LOAD '/path/to/duckboost/build/release/extension/duckboost/duckboost.duckdb_extension';
 ```
-
-## Next steps
-
-- [Native trainer](vignettes/native-trainer.qmd) — categoricals, early stopping, importance, SQL export, and small benchmarks.
-- [Splitting data and preprocessing](vignettes/split-and-preprocess.qmd) — save a training dictionary and median with the trees, then score raw rows by name.
-- [Prediction intervals](vignettes/prediction-intervals.qmd) — reserve a calibration set and export calibrated bounds.
-- [Example datasets: iris and penguins](vignettes/datasets.qmd) — multiclass, binary, and regression on URL-loaded CSVs.
-- [Train, predict, export](vignettes/train-predict-export.qmd) — export a model to plain SQL and score without calling the extension.

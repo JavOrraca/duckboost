@@ -66,7 +66,7 @@ format:
       <ul class="guide-list">
         <li><a href="vignettes/datasets.html"><strong>Practice with iris and penguins</strong><span>Read public CSVs, predict a species, and compare classification with body-mass regression.</span></a></li>
         <li><a href="vignettes/split-and-preprocess.html"><strong>Split rows and prepare features</strong><span>Set aside validation and test rows. Learn medians and category levels on training data, then save them with a named-column model.</span></a></li>
-        <li><a href="vignettes/native-trainer.html"><strong>Work with the native trainer</strong><span>Use island as a categorical feature, hold out rows for early stopping, and inspect which features the trees split on.</span></a></li>
+        <li><a href="vignettes/native-trainer.html"><strong>Work with the native trainer</strong><span>Can field measurements beat a guess of 4,000 grams? Test on 68 penguins and see which measurement helped most.</span></a></li>
         <li><a href="vignettes/grouped-models.html"><strong>Train one model per group</strong><span>Fit a body-mass model per species. Score each held-out bird with its species model and compare the predictions with the species average.</span></a></li>
       </ul>
     </section>
@@ -78,7 +78,7 @@ format:
       </div>
       <ul class="guide-list">
         <li><a href="vignettes/train-predict-export.html"><strong>Turn fitted trees into SQL</strong><span>Measure error on a holdout, export the trees, and check that plain SQL reproduces the model’s predictions in a fresh session.</span></a></li>
-        <li><a href="vignettes/prediction-intervals.html"><strong>Calibrate prediction intervals</strong><span>Fit three quantiles, calibrate on a separate fold and compare interval widths at matched coverage.</span></a></li>
+        <li><a href="vignettes/prediction-intervals.html"><strong>How wide should a delivery window be?</strong><span>Compare prediction intervals for the same 300 deliveries. See which method gives shorter windows at 80%, 90% and 95% coverage.</span></a></li>
         <li><a href="vignettes/import-dumps.html"><strong>Score a model trained elsewhere</strong><span>Import an XGBoost JSON dump, a LightGBM text model or a CatBoost JSON model and inspect its predictions in DuckDB.</span></a></li>
       </ul>
     </section>

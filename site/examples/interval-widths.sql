@@ -1,6 +1,12 @@
--- Compare interval widths on the same synthetic observations in DuckDB 2.0.1.
+-- Compare delivery windows in minutes on 1,200 synthetic orders in DuckDB 2.0.1.
 -- Run in a fresh session with duckboost 0.1.0 or later installed.
 LOAD duckboost;
+
+-- Set the coverage goal and the limit on average width before testing.
+SET VARIABLE alpha = 0.10;
+SET VARIABLE width_budget = 15.5;
+-- This setting affects only the final retrospective comparison.
+SET VARIABLE matched_coverage = 0.90;
 
 CREATE TEMP TABLE observations AS
 WITH sampled AS (
@@ -9,7 +15,9 @@ WITH sampled AS (
            (md5_number_lower('noise-' || i) % 1000000) / 1000000.0 AS u
     FROM range(1200) t(i)
 )
-SELECT id, x, sin(6 * x) + (0.2 + x) * (2 * u - 1) AS y
+-- x is the fraction of the shift elapsed when the order came in.
+-- y is the delivery time in minutes. Later orders have more variable times.
+SELECT id, x, 30 + 10 * (sin(6 * x) + (0.2 + x) * (2 * u - 1)) AS y
 FROM sampled;
 
 CREATE TEMP TABLE fits AS
@@ -28,7 +36,6 @@ SELECT
     }) AS hi
 FROM observations WHERE id < 700;
 
-SET VARIABLE alpha = 0.10;
 CREATE TEMP TABLE intervals AS
 SELECT duckboost_calibrate_interval(lo, med, hi, getvariable('alpha'), y, [x]) AS model
 FROM fits, observations WHERE id BETWEEN 700 AND 899;
@@ -73,8 +80,6 @@ SELECT 'before calibration', id, y, b.lower + c, b.median, b.upper - c FROM pred
 -- %%
 -- To use your own predictions, supply bands(method, id, y, lo, point, hi).
 -- Use one row per method per ID, identical outcomes and finite values throughout.
--- Choose a mean-width budget in the units of y before evaluation.
-SET VARIABLE width_budget = 1.55;
 SELECT method, count(*) AS n, count_if(y BETWEEN lo AND hi)::BIGINT AS covered,
        round(covered / n, 4) AS coverage, round(avg(abs(y - point)), 4) AS mae,
        round(avg(greatest(0, hi - lo)), 4) AS mean_width,
@@ -89,7 +94,7 @@ WITH scores AS (
     SELECT method, hi - lo AS width, greatest(lo - y, y - hi) AS score
     FROM bands WHERE method <> 'before calibration'
 ), adjustments AS (
-    SELECT method, ceil(count(*) * (1 - getvariable('alpha')))::BIGINT AS k,
+    SELECT method, ceil(count(*) * getvariable('matched_coverage'))::BIGINT AS k,
            list(score ORDER BY score ASC)[k] AS delta
     FROM scores GROUP BY method
 )

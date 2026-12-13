@@ -1,14 +1,21 @@
 ---
-title: "Calibrated prediction intervals"
+title: "How wide should a delivery window be?"
+description: "Learn how to calibrate prediction intervals in DuckDB. Compare two ways to predict delivery times at 80%, 90% and 95% coverage."
 ---
 
-Fit three quantile models on training rows, freeze those fits, and estimate the calibration correction on a separate fold. The interval artifact stores the three fits, target miscoverage, calibration count, crossing policy, and correction in one JSON string. Scoring needs only the artifact and the input features.
+A customer gets a delivery estimate of **2:10 to 2:20**. The driver arrives at 2:22. A wider estimate of **2:10 to 2:25** would have covered the delivery, but it would also have asked the customer to set aside five more minutes.
 
-[Download the runnable SQL](../examples/interval-widths.sql) to fit the models and compare interval widths. Run it in a fresh DuckDB session with duckboost 0.1.0 or later installed. [Skip to the comparison](#matched-coverage).
+That window is a **prediction interval**. Its **width** is the time we ask the customer to set aside. **Coverage** tells us how often deliveries arrive inside the windows we give customers.
 
-## Fit and calibrate
+You choose a coverage target. The model and past deliveries determine the width. Suppose your team wants to cover **9 out of 10 deliveries** and keep the average window under **15½ minutes**. Can you do both?
 
-This example uses row IDs to create three disjoint sets. The generated features and noise depend on separate hashes of each ID.
+## Which delivery window is shorter? {#matched-coverage}
+
+At 90% coverage, duckboost’s delivery windows were **57 seconds shorter on average** (5.8%) than windows based on the typical delivery time for that part of the shift (the grouped median).
+
+We matched coverage **in hindsight** by adjusting each method’s windows until they covered 270 of 300 simulated deliveries. [Neither reached 90% when predicting in advance](#compare-predictions-fixed-before-testing).
+
+Try a different coverage level. The dashed line marks the 15½-minute limit on average width.
 
 ```{python}
 #| echo: false
@@ -17,49 +24,173 @@ from pathlib import Path
 from _helpers.duckrun import show
 from _helpers.check_interval_widths import check_interval_widths
 
-# Run and display the same SQL that readers download.
+# Render the numbers from the same SQL that readers can download.
 script = Path("examples/interval-widths.sql").read_text()
-fit_and_calibrate, make_bands, frozen, matched = script.split("-- %%")
-check_interval_widths(fit_and_calibrate, make_bands, frozen, matched)
-show(fit_and_calibrate + """
-SELECT round((model::JSON->>'correction')::DOUBLE, 5) AS correction,
-       (model::JSON->>'n_calibration')::INTEGER AS calibration_rows
+fit, baseline, frozen, matched = script.split("-- %%")
+observed, comparisons = check_interval_widths(fit, baseline, frozen, matched)
+
+def windows(percent):
+    rows = comparisons[percent]
+    print("```{=html}")
+    print(f'<p class="window-count">Each method covered <strong>{rows[0]["covered"]} of {rows[0]["n"]}</strong> deliveries.</p>')
+    for row in rows:
+        name = "Grouped median" if row["method"] == "grouped median" else "duckboost"
+        width = row["mean_width"]
+        print(f"""<div class="window-row">
+<span>{name}</span><strong>{width:.2f} min</strong>
+<div class="window-track" aria-hidden="true"><span style="width: {100 * width / 20:.2f}%"></span></div>
+</div>""")
+    print('<div class="window-scale" aria-hidden="true"><span>0</span><span>5</span><span>10</span><span>15</span><span>20 min</span></div>')
+    print("```\n")
+```
+
+::: {.panel-tabset .window-comparison}
+
+### 80%
+
+```{python}
+#| echo: false
+#| output: asis
+windows(80)
+```
+
+Both averages fit the time limit. The **grouped median** gives the shorter windows, but one delivery in five falls outside each method’s window.
+
+### 90% {.active}
+
+```{python}
+#| echo: false
+#| output: asis
+windows(90)
+```
+
+Only **duckboost** fits the time limit at this coverage. The grouped median needs almost a minute more per window.
+
+### 95%
+
+```{python}
+#| echo: false
+#| output: asis
+windows(95)
+```
+
+Both methods exceed the time limit. Covering 15 more deliveries than at 90% costs duckboost about one extra minute per window.
+
+:::
+
+[Download the comparison SQL](../examples/interval-widths.sql) · [Run the example step by step](#fit-and-calibrate)
+
+### What would customers have seen? {#compare-predictions-fixed-before-testing}
+
+Before looking at the outcomes, we gave both methods the same 90% goal. The **grouped median** uses the middle delivery time from past orders in the same tenth of the shift and puts a fixed margin around it. **duckboost** learns where delivery times vary more and can give different orders different window widths.
+
+We set both methods’ margins using a separate set of completed orders. This step is called **calibration**. Here’s what happened on the next 300 orders, with the predictions fixed in advance.
+
+```{python}
+#| echo: false
+#| output: asis
+print("| Prediction | In window | Coverage | Mean width |")
+print("|:--|--:|--:|--:|")
+for name, row in zip(["duckboost before calibration", "duckboost after calibration", "Grouped median"], observed):
+    print(f"| {name} | {row['covered']}/{row['n']} | {row['coverage']:.1%} | {row['mean_width']:.2f} min |")
+```
+
+Calibration added about **18 seconds** to duckboost’s average window and covered **six more deliveries**. The grouped median covered five more than calibrated duckboost, but its average window exceeded the limit.
+
+**Neither method met both goals on new orders.** Before promising customers a shorter window, check when the model misses. Do more deliveries fall outside the window late in the shift? Use fresh orders to calibrate and test any changes. The adjustments in the chart used the test outcomes, so leave them out of future predictions.
+
+[RMANOV’s question](https://github.com/JavOrraca/duckboost/pull/50#issuecomment-7648596729) about more accurate point predictions and wider intervals inspired this example. All numbers here come from the simulated deliveries.
+
+## Run the delivery example {#fit-and-calibrate}
+
+Open a fresh DuckDB 2.0.1 session with [duckboost 0.1.0 or later installed](../getting-started.qmd). Run the [SQL file](../examples/interval-widths.sql) once, or expand the steps below and run them in order in one session. The data is generated locally.
+
+### 1. Learn from past orders
+
+We simulate 1,200 orders. `x` is how far through the shift an order came in, and `y` is the time in minutes until delivery. Later in the shift, delivery times become more variable.
+
+- **700 training orders** teach three models to predict an early arrival, a typical arrival and a late arrival (the 5th, 50th and 95th percentiles).
+- **200 calibration orders** tell us how far to move the two endpoints. Set `alpha = 0.10` to target 90% coverage. The data determines the width.
+- **300 test orders** let us measure how the finished predictions perform.
+
+<details>
+<summary>Generate the orders, fit the three models and calibrate</summary>
+
+```{python}
+#| echo: false
+#| output: asis
+show(fit + """
+SELECT round((model::JSON->>'correction')::DOUBLE, 4) AS minutes_per_side,
+       (model::JSON->>'n_calibration')::INTEGER AS calibration_orders
 FROM intervals;
 """)
 ```
 
-If you tune hyperparameters or use early stopping, complete those decisions before opening the calibration fold. Each calibration group requires the same three fitted models and `alpha` on every row. Supply the lower quantile fit, the 0.5 fit, and the upper quantile fit in that order. Calibration rejects NULL targets and feature lists. A NULL feature value inside the list follows each fitted tree’s missing-value routing.
+The correction adds about 0.147 minutes at each end. The median stays the same. Finish tuning and early stopping before using the calibration rows.
 
-## Interpret the correction
+</details>
 
-At calibration and scoring time, duckboost sorts each row’s three predictions by value. Call the sorted predictions $L, M, U$. For each of the $n$ calibration rows, compute $s_i = \max(L_i-y_i, y_i-U_i)$. The correction $c$ is the calibration score at **one-based rank** $\lceil(n+1)(1-\alpha)\rceil$ among the ordered scores. For scores 1 through 10 and $\alpha=0.1$, the correction is 10. Calibration raises an error if the rank exceeds the number of rows.
+### 2. Compare the predictions
 
-The returned fields are `lower` = $L-c$, `median` = $M$, and `upper` = $U+c$. A negative correction shrinks the band and can move an endpoint past the reported median. If `lower > upper`, the prediction set is empty and its width is zero. Under exchangeability of calibration and future observations, split conformal prediction gives marginal coverage of at least $1-\alpha$. Realized coverage on any particular test set varies. [Romano, Patterson, and Candès, *Conformalized Quantile Regression* (2019)](https://proceedings.neurips.cc/paper/2019/hash/5103c3584b063c431bd1268e9b5e76fb-Abstract.html)
+For order 900, duckboost predicted **28.4 to 40.4 minutes**. The order took **40.6 minutes**, just outside the window. The grouped median’s wider window covered it. The table above counts these hits across all 300 orders.
 
-## Score untouched rows and export
+<details>
+<summary>Fit the grouped median and measure both methods on the test orders</summary>
 
 ```{python}
 #| echo: false
 #| output: asis
-show("""
-WITH predictions AS (
-    SELECT y, duckboost_predict_interval(model, [x]) AS band
-    FROM holdout, intervals
-)
-SELECT count(*) AS test_rows,
-       count_if(y BETWEEN band.lower AND band.upper) AS covered,
-       round(avg((y BETWEEN band.lower AND band.upper)::INTEGER), 4) AS coverage,
-       round(avg(greatest(0, band.upper - band.lower)), 4) AS mean_width
-FROM predictions;
-""", setup=fit_and_calibrate)
+show(baseline + frozen, setup=fit)
 ```
 
-Save `intervals.model` in a DuckDB table or store its text in a model registry. A NULL artifact or feature list yields a NULL prediction. For extension-free deployment, generate the scoring query once and execute it wherever the raw numeric columns are available. The optional fourth argument lists identity columns to return alongside the three estimates.
+`mae` is the mean absolute error of the point estimate, in minutes. `in_budget` checks whether the average window meets the limit. Changing `width_budget` changes that check alone.
 
 ```{python}
 #| echo: false
 #| output: asis
 show("""
+SELECT method, round(lo, 1) AS earliest, round(hi, 1) AS latest,
+       round(y, 1) AS actual, y BETWEEN lo AND hi AS covered
+FROM bands WHERE id = 900 AND method <> 'before calibration'
+ORDER BY method;
+""", setup=fit + baseline)
+```
+
+</details>
+
+### 3. Match observed coverage after testing {#match-observed-coverage-after-testing}
+
+How much would each method have to widen or narrow its windows to cover the same number of orders? For each method, keep the midpoints fixed and move both ends by the same amount across all its orders. This is the comparison in the chart.
+
+<details>
+<summary>Calculate the smallest adjustment that covers at least 270 orders</summary>
+
+```{python}
+#| echo: false
+#| output: asis
+show(matched, setup=fit + baseline)
+```
+
+To reproduce the other tabs, set `matched_coverage` to `0.80` or `0.95` and rerun just this query. Leave the fitted models and `alpha` unchanged. All scores tied at the cutoff count as covered, so check that the actual counts agree.
+
+For your own data, supply a `bands` table with one row per method and ID. Use the same IDs and finite outcomes `y` for every method. Map the lower bound, point estimate and upper bound to `lo`, `point` and `hi`. To compare at a specific count, replace the expression for `k` with that count between 1 and the number of test rows.
+
+</details>
+
+### 4. Score new orders and export {#score-untouched-rows-and-export}
+
+Keep the calibrated model from step 1. Save `intervals.model` in a permanent table before closing the session. It contains the three fits, the target miscoverage, the calibration count, the rule for crossing predictions and the correction. For a new order you only need the model and its features.
+
+<details>
+<summary>Predict for a mid-shift order and export a scoring query</summary>
+
+```{python}
+#| echo: false
+#| output: asis
+show("""
+SELECT duckboost_predict_interval(model, [0.5]) AS delivery_minutes
+FROM intervals;
+
 SET VARIABLE score_sql = (
     SELECT duckboost_interval_to_sql(model, 'holdout', ['x'], ['id'])
     FROM intervals
@@ -68,41 +199,31 @@ SET VARIABLE score_sql = (
 SELECT id, lower, median, upper
 FROM query(getvariable('score_sql'))
 ORDER BY id LIMIT 5;
-""", setup=fit_and_calibrate)
+""", setup=fit)
 ```
 
-## Compare widths at matched coverage {#matched-coverage}
+Use the fourth argument to keep identifiers alongside the predictions. Run `SELECT getvariable('score_sql');` and copy the query it returns. In another DuckDB session, run that query against a table with the same name and columns. See [how to check an export by ID](train-predict-export.qmd).
 
-A wider interval can cover more observations and still exceed an operational budget. In [RMANOV’s example](https://github.com/JavOrraca/duckboost/pull/50#issuecomment-7648596729), the grouped median covered 626 of 720 outcomes and duckboost covered 658. The mean widths of 9.52 and 15.14 minutes describe different coverage levels. To compare them at one level, we need each outcome and both pairs of endpoints.
+</details>
 
-The following comparison uses this guide’s synthetic data. Widths and errors are in units of `y`.
+## How the two calculations differ {#interpret-the-correction}
 
-### Compare predictions fixed before testing
+**Calibration** uses past orders to set margins for future predictions. **Matching** uses completed test orders to describe what would have worked on those very orders. The two calculations use different ranks.
 
-Divide the feature range into ten equal bins. Fit a median in each bin on the same 700 training rows as duckboost. Use the same 200 calibration rows and the same 90% target for both methods. The baseline’s radius is the 181st smallest absolute error across those rows. Both methods then score the same 300 untouched observations.
+<details>
+<summary>See the formulas, assumptions and edge cases</summary>
 
-```{python}
-#| echo: false
-#| output: asis
-show(make_bands + frozen, setup=fit_and_calibrate)
-```
+duckboost sorts the three predictions on each row to get $L, M, U$. For each actual delivery time $y_i$, the signed score is $s_i = \max(L_i-y_i, y_i-U_i)$. A positive score means the delivery fell outside the window. A negative score measures how far inside it landed.
 
-Calibration increased duckboost’s mean width from **1.4674 to 1.4968** and covered six more outcomes. The median and its MAE stayed fixed. At the illustrative mean-width budget of 1.55, the calibrated band fits the budget, but its observed coverage is 88%. The grouped median covers five more outcomes at a mean width of 1.6217. Neither method reached 90% on this sample.
+- **Calibration** takes the score at one-based rank $\lceil(n+1)(1-\alpha)\rceil$ in ascending order. With 200 calibration rows and $\alpha = 0.10$, this is rank 181. The grouped median uses the same rank on absolute errors. Calibration raises an error if the rank exceeds the number of rows.
+- **Matching** starts from the calibrated endpoints. To cover a fraction $p$ of these $n$ test orders, take the score at rank $\lceil n p\rceil$. For 90% of 300 orders, use rank 270. This is the smallest uniform adjustment per side that reaches the requested count.
 
-### Match observed coverage after testing
+The corrected bounds are $L-c$ and $U+c$. The middle estimate $M$ stays fixed. A negative $c$ shrinks the interval and can move an endpoint past the median. If the lower bound exceeds the upper bound, the interval is empty and its width is zero.
 
-How wide would each band have to be to cover at least 270 of these 300 outcomes? Keep each interval’s midpoint fixed. Within each method, move every endpoint outward by the same amount. A negative amount moves the endpoints inward. For each method, compute `greatest(lo - y, y - hi)` on each row. The smallest adjustment that reaches the target is the 270th smallest score. The rank here is $\lceil n \times 0.90\rceil$ because we are describing these exact rows.
+Under exchangeability of calibration and future observations, split conformal prediction gives marginal coverage of at least $1-\alpha$. A particular test set or part of a shift can have lower coverage. Changes in routes or traffic patterns can break the assumption. [Romano, Patterson and Candès, *Conformalized Quantile Regression* (2019)](https://proceedings.neurips.cc/paper/2019/hash/5103c3584b063c431bd1268e9b5e76fb-Abstract.html)
 
-::: {.callout-warning}
-This calculation uses the test outcomes. Keep the original calibration for deployment. Using these adjustments to score future rows would invalidate the holdout evaluation.
-:::
+Within each calibration group supply the same lower, median and upper quantile fits in that order and a constant `alpha`. Calibration rejects NULL targets and feature lists. At scoring time, a NULL artifact or feature list yields a NULL prediction. A NULL feature inside a list follows each tree’s missing-value routing.
 
-```{python}
-#| echo: false
-#| output: asis
-show(matched, setup=fit_and_calibrate + make_bands)
-```
+The [original 0.1.1 example](https://github.com/JavOrraca/duckboost/blob/v0.1.1/site/examples/interval-widths.sql) uses an abstract target. The delivery version expresses it as $30 + 10y$ minutes. Widths and errors scale by ten, so the relative width difference stays the same.
 
-At **270/300** covered for each method, duckboost’s mean width is **1.5344** versus **1.6288** for the grouped median. Only duckboost falls within the example budget at that coverage. This comparison describes one sample and one way of adjusting the endpoints. It cannot tell us which method would meet a budget on another dataset.
-
-For your own comparison, replace `bands` with one row per method and observation. Join by ID and use the same finite outcomes for every method. You can use the exported SQL columns `lower`, `median` and `upper` as `lo`, `point` and `hi`. To match a particular count such as 658, substitute that count for the expression defining `k` (between 1 and the sample size). Scores tied at the cutoff all count as covered. Check the actual counts before calling the coverage equal.
+</details>

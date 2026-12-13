@@ -2,17 +2,15 @@
 title: "Splitting data and preprocessing"
 ---
 
-Split the rows before learning preprocessing values. You can save fitted preprocessing with a model using `duckboost_train_raw`, or build numeric features explicitly for `duckboost_train`. The ideas and names come from the tidymodels packages [rsample](https://rsample.tidymodels.org/) (splits) and [recipes](https://recipes.tidymodels.org/) (preprocessing). The tidymodels [case study](https://www.tidymodels.org/start/case-study/) is a good end-to-end introduction.
+Two penguins are missing their flipper measurements. You could fill the gaps with the median flipper length. But **which birds should count toward that median**?
 
-The split helpers assign observations to training, validation, and test sets. The following examples use both a custom penguin recipe and a saved pipeline for named columns.
+Use **only the training birds**. Save that median and use it whenever a measurement is missing, including for the next bird you see. You can [build the steps in SQL](#a-complete-example) or [save them with a named-column model](#named-column-model). If you use tidymodels in R, the same ideas appear in [rsample](https://rsample.tidymodels.org/) and [recipes](https://recipes.tidymodels.org/).
 
-The examples load the Palmer penguins CSV from its public raw URL. Released DuckDB autoloads `httpfs` for HTTPS `read_csv`. Each block on this page starts a new in-memory database. Blocks that continue an earlier step silently recreate the tables that step made.
+After [installing duckboost](../getting-started.qmd), start a fresh DuckDB session each time a block begins with `LOAD duckboost`. Run the remaining blocks in that example in order. DuckDB uses `httpfs` to read the Palmer penguins CSV over HTTPS.
 
 ## Why split at all
 
-A model always looks better on the rows it was fitted to than on new rows. To know how it will do on data it has never seen, you have to keep some rows away from every decision you make, and score them once at the end.
-
-"Every decision" is broader than fitting. It also includes choosing hyperparameters, choosing features, and learning preprocessing values such as a median for imputation or the list of categories to encode. If any of those look at the rows you later score, the score is optimistic. This is called *leakage*.
+If you calculate the median before splitting, the test birds help decide what the model sees during training. This is called **data leakage**. It can make a model look better than it will be on new birds. Set the test rows aside before filling gaps, choosing features or tuning the model.
 
 ## The three sets
 
@@ -198,7 +196,7 @@ SELECT
 FROM penguins_folds;
 """
 
-show(setup=PENGUINS_FOLDS, sql="""
+show(PENGUINS_FOLDS + """
 CREATE TABLE fold_models AS
 SELECT
   k.fold AS held_out,
