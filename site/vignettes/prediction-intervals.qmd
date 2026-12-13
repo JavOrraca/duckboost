@@ -7,17 +7,15 @@ A customer gets a delivery estimate of **2:10 to 2:20**. The driver arrives at 2
 
 That window is a **prediction interval**. Its **width** is the time we ask the customer to set aside. **Coverage** tells us how often deliveries arrive inside the windows we give customers.
 
-Suppose your team wants to cover **9 out of 10 deliveries** and keep the average window under **15½ minutes**. Can you do both?
+You choose a coverage target. The model and past deliveries determine the width. Suppose your team wants to cover **9 out of 10 deliveries** and keep the average window under **15½ minutes**. Can you do both?
 
 ## Which delivery window is shorter? {#matched-coverage}
 
-Suppose two methods each cover **270 of the same 300 simulated deliveries**. One uses the typical delivery time for that part of the shift (the **grouped median**). The other uses **duckboost**.
+At 90% coverage, duckboost’s delivery windows were **57 seconds shorter on average** (5.8%) than windows based on the typical delivery time for that part of the shift (the grouped median).
 
-At that **90% coverage**, duckboost’s windows averaged **15.34 minutes** versus **16.29 minutes** for the grouped median. That’s **57 seconds shorter** per window, or **5.8%**.
+We matched coverage **in hindsight** by adjusting each method’s windows until they covered 270 of 300 simulated deliveries. [Neither reached 90% when predicting in advance](#compare-predictions-fixed-before-testing).
 
-This is a comparison **in hindsight**. We used the actual delivery times to adjust both methods to the same coverage. [The original predictions](#compare-predictions-fixed-before-testing) fell short of 90%.
-
-Choose a coverage level to see how the answer changes. The dashed line marks the team’s limit of 15½ minutes per window on average.
+Try a different coverage level. The dashed line marks the 15½-minute limit on average width.
 
 ```{python}
 #| echo: false

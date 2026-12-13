@@ -10,7 +10,7 @@ SELECT extension_version FROM duckdb_extensions() WHERE extension_name = 'duckbo
 
 ## 0.1.1 (2026-12-13)
 
-### Compare delivery windows at matched coverage
+### Compare interval widths at matched coverage
 
 If two methods cover 9 out of 10 deliveries, which asks customers to set aside less time? Thanks to [RMANOV for raising the question](https://github.com/JavOrraca/duckboost/pull/50#issuecomment-7648596729) that inspired [#53](https://github.com/JavOrraca/duckboost/issues/53).
 
