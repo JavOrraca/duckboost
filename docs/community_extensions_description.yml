@@ -20,8 +20,8 @@ extension:
 
 repo:
   github: JavOrraca/duckboost
-  # Update to the peeled release commit after tagging v0.1.1.
-  ref: 0ef5c3ef8fd058b4e56f518ad12ced3c2437a2e3
+  # Peeled commit of the annotated v0.1.1 release tag.
+  ref: b0703a81cd335abbb7f232aa05faea402fe64be3
 
 docs:
   # Mirrors the Getting Started penguins first-model loop. Uses a public raw URL so the
