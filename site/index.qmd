@@ -41,7 +41,7 @@ format:
           </div>
           <figcaption>
             <cite>Branching Wake</cite>
-            <a href="changelog.html">duckboost v0.1.0</a>
+            <a href="changelog.html">duckboost v0.1.1</a>
           </figcaption>
         </figure>
 

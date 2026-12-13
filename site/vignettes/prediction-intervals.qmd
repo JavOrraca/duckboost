@@ -4,6 +4,8 @@ title: "Calibrated prediction intervals"
 
 Fit three quantile models on training rows, freeze those fits, and estimate the calibration correction on a separate fold. The interval artifact stores the three fits, target miscoverage, calibration count, crossing policy, and correction in one JSON string. Scoring needs only the artifact and the input features.
 
+[Download the runnable SQL](../examples/interval-widths.sql) to fit the models and compare interval widths. Run it in a fresh DuckDB session with duckboost 0.1.0 or later installed. [Skip to the comparison](#matched-coverage).
+
 ## Fit and calibrate
 
 This example uses row IDs to create three disjoint sets. The generated features and noise depend on separate hashes of each ID.
@@ -11,43 +13,14 @@ This example uses row IDs to create three disjoint sets. The generated features 
 ```{python}
 #| echo: false
 #| output: asis
+from pathlib import Path
 from _helpers.duckrun import show
+from _helpers.check_interval_widths import check_interval_widths
 
-fit_and_calibrate = """
-LOAD duckboost;
-
-CREATE TABLE observations AS
-WITH sampled AS (
-    SELECT i AS id,
-           (md5_number_lower('x-' || i) % 1000000) / 1000000.0 AS x,
-           (md5_number_lower('noise-' || i) % 1000000) / 1000000.0 AS u
-    FROM range(1200) t(i)
-)
-SELECT id, x, sin(6 * x) + (0.2 + x) * (2 * u - 1) AS y
-FROM sampled;
-
-CREATE TABLE fits AS
-SELECT
-    duckboost_train(y, [x], MAP {
-        'objective':'quantile', 'quantile_alpha':'0.05', 'n_estimators':'30',
-        'max_depth':'3', 'feature_names':'x'
-    }) AS lo,
-    duckboost_train(y, [x], MAP {
-        'objective':'quantile', 'quantile_alpha':'0.5', 'n_estimators':'30',
-        'max_depth':'3', 'feature_names':'x'
-    }) AS med,
-    duckboost_train(y, [x], MAP {
-        'objective':'quantile', 'quantile_alpha':'0.95', 'n_estimators':'30',
-        'max_depth':'3', 'feature_names':'x'
-    }) AS hi
-FROM observations WHERE id < 700;
-
-CREATE TABLE intervals AS
-SELECT duckboost_calibrate_interval(lo, med, hi, 0.10, y, [x]) AS model
-FROM fits, observations WHERE id BETWEEN 700 AND 899;
-
-CREATE TABLE holdout AS SELECT * FROM observations WHERE id >= 900;
-"""
+# Run and display the same SQL that readers download.
+script = Path("examples/interval-widths.sql").read_text()
+fit_and_calibrate, make_bands, frozen, matched = script.split("-- %%")
+check_interval_widths(fit_and_calibrate, make_bands, frozen, matched)
 show(fit_and_calibrate + """
 SELECT round((model::JSON->>'correction')::DOUBLE, 5) AS correction,
        (model::JSON->>'n_calibration')::INTEGER AS calibration_rows
@@ -59,9 +32,9 @@ If you tune hyperparameters or use early stopping, complete those decisions befo
 
 ## Interpret the correction
 
-At calibration and scoring time, duckboost sorts each row’s three predictions by value. Call the sorted predictions \(L, M, U\). For each of the \(n\) calibration rows, compute \(s_i = \max(L_i-y_i, y_i-U_i)\). The correction \(c\) is the calibration score at **one-based rank** \(\lceil(n+1)(1-\alpha)\rceil\) among the ordered scores. For scores 1 through 10 and \(\alpha=0.1\), the correction is 10. Calibration raises an error if the rank exceeds the number of rows.
+At calibration and scoring time, duckboost sorts each row’s three predictions by value. Call the sorted predictions $L, M, U$. For each of the $n$ calibration rows, compute $s_i = \max(L_i-y_i, y_i-U_i)$. The correction $c$ is the calibration score at **one-based rank** $\lceil(n+1)(1-\alpha)\rceil$ among the ordered scores. For scores 1 through 10 and $\alpha=0.1$, the correction is 10. Calibration raises an error if the rank exceeds the number of rows.
 
-The returned fields are `lower` = \(L-c\), `median` = \(M\), and `upper` = \(U+c\). A negative correction shrinks the band and can move an endpoint past the reported median. If `lower > upper`, the prediction set is empty and its width is zero. Under exchangeability of calibration and future observations, split conformal prediction gives marginal coverage of at least \(1-\alpha\). Realized coverage on any particular test set varies. [Romano, Patterson, and Candès, *Conformalized Quantile Regression* (2019)](https://proceedings.neurips.cc/paper/2019/hash/5103c3584b063c431bd1268e9b5e76fb-Abstract.html)
+The returned fields are `lower` = $L-c$, `median` = $M$, and `upper` = $U+c$. A negative correction shrinks the band and can move an endpoint past the reported median. If `lower > upper`, the prediction set is empty and its width is zero. Under exchangeability of calibration and future observations, split conformal prediction gives marginal coverage of at least $1-\alpha$. Realized coverage on any particular test set varies. [Romano, Patterson, and Candès, *Conformalized Quantile Regression* (2019)](https://proceedings.neurips.cc/paper/2019/hash/5103c3584b063c431bd1268e9b5e76fb-Abstract.html)
 
 ## Score untouched rows and export
 
@@ -97,3 +70,39 @@ FROM query(getvariable('score_sql'))
 ORDER BY id LIMIT 5;
 """, setup=fit_and_calibrate)
 ```
+
+## Compare widths at matched coverage {#matched-coverage}
+
+A wider interval can cover more observations and still exceed an operational budget. In [RMANOV’s example](https://github.com/JavOrraca/duckboost/pull/50#issuecomment-7648596729), the grouped median covered 626 of 720 outcomes and duckboost covered 658. The mean widths of 9.52 and 15.14 minutes describe different coverage levels. To compare them at one level, we need each outcome and both pairs of endpoints.
+
+The following comparison uses this guide’s synthetic data. Widths and errors are in units of `y`.
+
+### Compare predictions fixed before testing
+
+Divide the feature range into ten equal bins. Fit a median in each bin on the same 700 training rows as duckboost. Use the same 200 calibration rows and the same 90% target for both methods. The baseline’s radius is the 181st smallest absolute error across those rows. Both methods then score the same 300 untouched observations.
+
+```{python}
+#| echo: false
+#| output: asis
+show(make_bands + frozen, setup=fit_and_calibrate)
+```
+
+Calibration increased duckboost’s mean width from **1.4674 to 1.4968** and covered six more outcomes. The median and its MAE stayed fixed. At the illustrative mean-width budget of 1.55, the calibrated band fits the budget, but its observed coverage is 88%. The grouped median covers five more outcomes at a mean width of 1.6217. Neither method reached 90% on this sample.
+
+### Match observed coverage after testing
+
+How wide would each band have to be to cover at least 270 of these 300 outcomes? Keep each interval’s midpoint fixed. Within each method, move every endpoint outward by the same amount. A negative amount moves the endpoints inward. For each method, compute `greatest(lo - y, y - hi)` on each row. The smallest adjustment that reaches the target is the 270th smallest score. The rank here is $\lceil n \times 0.90\rceil$ because we are describing these exact rows.
+
+::: {.callout-warning}
+This calculation uses the test outcomes. Keep the original calibration for deployment. Using these adjustments to score future rows would invalidate the holdout evaluation.
+:::
+
+```{python}
+#| echo: false
+#| output: asis
+show(matched, setup=fit_and_calibrate + make_bands)
+```
+
+At **270/300** covered for each method, duckboost’s mean width is **1.5344** versus **1.6288** for the grouped median. Only duckboost falls within the example budget at that coverage. This comparison describes one sample and one way of adjusting the endpoints. It cannot tell us which method would meet a budget on another dataset.
+
+For your own comparison, replace `bands` with one row per method and observation. Join by ID and use the same finite outcomes for every method. You can use the exported SQL columns `lower`, `median` and `upper` as `lo`, `point` and `hi`. To match a particular count such as 658, substitute that count for the expression defining `k` (between 1 and the sample size). Scores tied at the cutoff all count as covered. Check the actual counts before calling the coverage equal.

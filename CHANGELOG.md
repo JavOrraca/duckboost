@@ -8,6 +8,15 @@ A build from a release tag reports that version, and any other commit reports it
 SELECT extension_version FROM duckdb_extensions() WHERE extension_name = 'duckboost';
 ```
 
+## 0.1.1 (2026-12-13)
+
+### Compare interval widths at matched coverage
+
+- The [prediction interval guide](https://javorraca.github.io/duckboost/vignettes/prediction-intervals.html#matched-coverage) now includes [runnable SQL](https://github.com/JavOrraca/duckboost/blob/v0.1.1/site/examples/interval-widths.sql) for comparing duckboost with a grouped historical median. Thanks to [RMANOV for raising the question](https://github.com/JavOrraca/duckboost/pull/50#issuecomment-7648596729) ([#53](https://github.com/JavOrraca/duckboost/issues/53)).
+- On 300 synthetic test rows, calibration increased duckboost’s mean width from 1.4674 to 1.4968 and coverage from 258 to 264 rows. With the same 90% calibration target, the grouped median covered 269 rows at mean width 1.6217.
+- A separate retrospective comparison matched both methods at 270/300 covered. Mean widths were 1.5344 for duckboost and 1.6288 for the grouped median. This diagnostic uses test outcomes and must stay out of deployment.
+- The SQL works with duckboost 0.1.0 on DuckDB 2.0.1 LTS. The extension API, saved models, calibration and scoring are unchanged.
+
 ## 0.1.0 (2026-11-21)
 
 ### Saved models and SQL scoring
