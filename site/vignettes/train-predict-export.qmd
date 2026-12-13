@@ -1,109 +1,80 @@
 ---
 title: "Train, predict, and export SQL"
+description: "Measure error on ten held-out rows, then check that a plain DuckDB query reproduces every prediction by ID in a fresh session."
 ---
 
-This walkthrough fits a reference model, scores it, measures RMSE, and exports the trees. The exported query is then run in a second `build/release/duckdb` process whose script never calls `duckboost_*`.
+You can train a model where duckboost is installed and send a single SQL query to someone who uses DuckDB. Two checks matter. How close are the predictions to the actual values? Does the exported query give your colleague the same predictions?
 
-Each split emits one copy of each child subtree. For binary classification, a compact export with `proba=true` reuses the ensemble probability for both class columns.
+## Train on 20 rows and test on 10 {#train-predict-evaluate}
 
-The holdout is `x1 >= 20` from a 30-row line. Predictions below are whatever this build's reference trainer produces; the check is that the SQL matches `duckboost_predict`, not a hand-written target.
-
-## Train, predict, evaluate
+Start a fresh DuckDB session after [installing duckboost](../getting-started.qmd). Generate 30 observations and set aside every third row, starting with ID 1. The filter on the training query keeps all ten test rows out of both the model and the baseline.
 
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
+from _helpers.duckrun import show, show_export_roundtrip
 
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE train AS
-SELECT
-  i::DOUBLE AS x1,
-  ((i * 3) % 5)::DOUBLE AS x2,
-  (1.5 * i - 0.25 * ((i * 3) % 5))::DOUBLE AS y
-FROM range(30) t(i);
-CREATE TABLE score AS
-SELECT x1, x2, y FROM train WHERE x1 >= 20 ORDER BY x1, x2;
-CREATE TABLE models AS
-SELECT duckboost_train(
-  y, [x1, x2],
-  MAP {
-    'backend': 'reference',
-    'task': 'regression',
-    'n_estimators': '6',
-    'max_depth': '2',
-    'learning_rate': '0.3',
-    'feature_names': 'x1,x2'
-  }
-) AS model
-FROM train;
-SELECT s.x1, s.x2, duckboost_predict(m.model, [s.x1, s.x2]) AS pred
-FROM score s, models m
-ORDER BY s.x1, s.x2;
-SELECT duckboost_evaluate_agg(
-  m.model, s.y, [s.x1, s.x2], MAP {'metric': 'rmse'}
-) AS rmse
-FROM score s, models m;
+features = "id, ((7 * id) % 30)::DOUBLE AS x1, ((3 * id) % 5)::DOUBLE AS x2"
+setup_sql = f"""
+LOAD duckboost;
+
+CREATE TEMP TABLE observations AS
+SELECT {features},
+       1.5 * x1 - 0.25 * x2 AS y
+FROM range(30) AS t(id);
+
+CREATE TEMP TABLE score AS
+SELECT * FROM observations WHERE id % 3 = 1;
+""" + """
+CREATE TEMP TABLE models AS
+SELECT avg(y) AS training_mean,
+       duckboost_train(y, [x1, x2], MAP {
+           'n_estimators': '6',
+           'max_depth': '2',
+           'learning_rate': '0.3',
+           'feature_names': 'x1,x2'
+       }) AS model
+FROM observations WHERE id % 3 <> 1;
+"""
+show(setup_sql + """
+SELECT count(*) AS held_out,
+       round(sqrt(avg((y - training_mean)^2)), 3) AS baseline_rmse,
+       round(duckboost_evaluate_agg(
+           model, y, [x1, x2], MAP {'metric': 'rmse'}
+       ), 3) AS model_rmse
+FROM score, models;
 """)
 ```
 
-## Export, then score without calling the extension
+The baseline predicts the training mean for every row. On these ten rows, the trees reduce root mean squared error (RMSE) from **13.017 to 2.391**. RMSE is in the same units as `y` and gives larger errors more weight.
 
-`duckboost_to_sql` returns a `SELECT`. The second process runs that text after creating `score` with ordinary SQL. `separate_trees` is true, so the query sums one expression per tree (the default). Leaf values and the learning rate are spelled as `DOUBLE` literals (`0.3e0`), so DuckDB 2.0 does not read them as `DECIMAL`.
+## Export the trees and check each prediction {#export-then-score-without-calling-the-extension}
+
+In the same session, run `duckboost_predict` to get the individual predictions. Then call `duckboost_to_sql` to generate a `SELECT` for a table named `score`. List the features in training order. The `keep_columns` option carries the ID into the result so you can compare rows even when they arrive in a different order.
 
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show_export_roundtrip
-
 show_export_roundtrip(
-    setup_sql="""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE train AS
-SELECT
-  i::DOUBLE AS x1,
-  ((i * 3) % 5)::DOUBLE AS x2,
-  (1.5 * i - 0.25 * ((i * 3) % 5))::DOUBLE AS y
-FROM range(30) t(i);
-CREATE TABLE score AS
-SELECT x1, x2 FROM train WHERE x1 >= 20 ORDER BY x1, x2;
-CREATE TABLE models AS
-SELECT duckboost_train(
-  y, [x1, x2],
-  MAP {
-    'backend': 'reference',
-    'task': 'regression',
-    'n_estimators': '6',
-    'max_depth': '2',
-    'learning_rate': '0.3',
-    'feature_names': 'x1,x2'
-  }
-) AS model
-FROM train;
-""",
+    setup_sql=setup_sql,
     native_sql="""
-SELECT duckboost_predict(m.model, [s.x1, s.x2]) AS pred
-FROM score s, models m
-ORDER BY s.x1, s.x2;
+SELECT id, y, duckboost_predict(model, [x1, x2]) AS pred
+FROM score, models ORDER BY id;
 """,
     export_sql="""
-SELECT duckboost_to_sql(
-  model,
-  'score',
-  ['x1', 'x2'],
-  MAP {'separate_trees': 'true', 'prediction_alias': 'pred'}
-) AS exported_sql
+SELECT duckboost_to_sql(model, 'score', ['x1', 'x2'], MAP {
+    'keep_columns': 'id',
+    'prediction_alias': 'pred'
+}) AS exported_sql
 FROM models;
 """,
-    score_ddl="""
-CREATE TABLE score AS
-SELECT
-  i::DOUBLE AS x1,
-  ((i * 3) % 5)::DOUBLE AS x2
-FROM range(30) t(i)
-WHERE i >= 20
-ORDER BY x1, x2;
+    score_ddl=f"""
+CREATE TEMP TABLE score AS
+SELECT {features}
+FROM range(30) AS t(id)
+WHERE id % 3 = 1 ORDER BY id DESC;
 """,
 )
 ```
+
+The difference between the **actual** value and either prediction measures model error. The difference **between predictions** checks the export. For your own data, send just the generated `SELECT` and tell the recipient which table and columns it expects. They can score new rows without `y`, the saved model, or a duckboost installation.

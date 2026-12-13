@@ -93,7 +93,9 @@ def show(sql: str, setup: str = "") -> None:
 def show_export_roundtrip(
     setup_sql: str, native_sql: str, export_sql: str, score_ddl: str
 ) -> None:
-    """Train in one shell, then run the exported SQL in a second shell.
+    """Compare predictions by ID across two DuckDB processes.
+
+    The native query returns id, y and pred. The export keeps id alongside pred.
 
     The second shell's script is only `score_ddl` plus the generated SELECT.
     It does not call `duckboost_*`. This repository's `make` shell statically
@@ -118,50 +120,39 @@ def show_export_roundtrip(
     exported = next(iter(export_rows[0].values()))
     # Tree subqueries are named "_duckboost_trees". A real extension call is
     # an unprefixed duckboost_* function.
-    if not isinstance(exported, str) or re.search(r"(?<![_\w])duckboost_", exported):
+    if not isinstance(exported, str) or not exported.strip() or re.search(r"\bduckboost_", exported, re.I):
         raise RuntimeError("Exported SQL was empty or still calls duckboost.")
 
-    plain_sql = f"{score_ddl}\n{exported.rstrip().rstrip(';')};"
+    plain_sql = f"{score_ddl}\n\n{exported.rstrip().rstrip(';')};"
     plain_sets = parse_json_sets(run_sql(plain_sql, json_output=True))
     if not plain_sets:
         raise RuntimeError("Plain-SQL session returned no rows.")
     plain_rows = plain_sets[-1]
 
-    native_preds = [float(row["pred"]) for row in native_rows]
-    plain_preds = [float(next(iter(row.values()))) for row in plain_rows]
-    if len(native_preds) != len(plain_preds):
-        raise RuntimeError(
-            f"Prediction row counts differ: extension {len(native_preds)}, SQL {len(plain_preds)}"
-        )
-    max_abs = max(abs(a - b) for a, b in zip(native_preds, plain_preds))
-    if max_abs > 1e-8:
-        raise RuntimeError(
-            f"Exported SQL predictions differ from duckboost_predict (max abs {max_abs})."
-        )
+    native = {row["id"]: row for row in native_rows}
+    plain = {row["id"]: row for row in plain_rows}
+    if len(native) != len(native_rows) or len(plain) != len(plain_rows):
+        raise RuntimeError("Expected unique IDs for native and exported predictions.")
+    if not native or native.keys() != plain.keys():
+        raise RuntimeError("Native and exported predictions must cover the same holdout IDs.")
+    differences = [abs(native[i]["pred"] - plain[i]["pred"]) for i in native]
+    if not all(diff <= 1e-8 for diff in differences):
+        raise RuntimeError(f"Exported predictions differ from duckboost_predict by up to {max(differences)}.")
 
-    print("Extension session: train, then `duckboost_predict`.\n")
-    show(f"{setup_sql}\n{native_sql}")
-    print("\nSame model, exported with `duckboost_to_sql`:\n")
-    print("```sql")
-    print(export_sql)
-    print("```")
-    print()
-    print("Generated query:\n")
-    print("```sql")
-    print(exported.strip())
-    print("```")
+    print(f"```sql\n{native_sql}\n\n{export_sql}\n```\n")
     print(
-        "\nThe next result is that query in a new `build/release/duckdb` process. "
-        "The script is the score-table DDL plus the generated SELECT, and it never "
-        "calls `duckboost_*`. `make` links duckboost into that shell, so the "
-        "extension is registered, but these statements do not use it.\n"
+        "Open the example below and run it in a fresh DuckDB session. "
+        "It rebuilds the test inputs in reverse ID order and runs the generated "
+        "query using only ordinary SQL.\n"
     )
-    print("```sql")
-    print(score_ddl)
-    print("-- then the generated SELECT above")
-    print("```\n")
-    print("```text")
-    print(run_sql(plain_sql).rstrip())
-    print("```")
-    print()
-    print(f"Maximum absolute difference versus `duckboost_predict`: `{max_abs}`.")
+    print("<details>\n<summary>Show the test inputs and generated SQL</summary>\n")
+    print(f"```sql\n{plain_sql}\n```\n\n</details>\n")
+    print(
+        f"We ran the query in a second DuckDB process and matched all **{len(native)}** "
+        f"predictions by ID. The largest absolute difference before rounding was "
+        f"**{max(differences):.3g}**.\n"
+    )
+    print("| ID | Actual | duckboost | Exported SQL |")
+    print("|---:|---:|---:|---:|")
+    for i, row in sorted(native.items()):
+        print(f"| {i} | {row['y']:.2f} | {row['pred']:.3f} | {plain[i]['pred']:.3f} |")

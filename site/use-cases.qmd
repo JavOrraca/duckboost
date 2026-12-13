@@ -2,7 +2,9 @@
 title: "Use cases and choosing a trainer"
 ---
 
-duckboost puts gradient-boosted trees inside DuckDB. A model is trained with a SQL aggregate, stored as a JSON string in a table, scored with a SQL function, and can be exported as a plain SQL query that needs no extension at all. This page explains when that is useful and which training path to pick.
+Suppose your team trains a model in R, but the nightly job that scores new orders runs in DuckDB. Can you keep both tools? If your model uses a [supported tree format](vignettes/import-dumps.qmd), you can import it, check its predictions and [export a plain SQL query](vignettes/train-predict-export.qmd) for the nightly job.
+
+If the data already lives in DuckDB, you can also [train a first model in SQL](getting-started.qmd). Both approaches let you store models as JSON in a table and score rows where the data lives.
 
 ## Who it is for
 
@@ -19,12 +21,13 @@ duckboost puts gradient-boosted trees inside DuckDB. A model is trained with a S
 | Batch scoring inside a warehouse or lakehouse | `duckboost_predict` over a table, or `duckboost_to_sql` for a `SELECT` any DuckDB session can run. |
 | Scoring where no ML runtime is allowed | Exported SQL is only `CASE` expressions and arithmetic. |
 | Retraining as a pipeline step | `CREATE TABLE models AS SELECT duckboost_train(...)` in the same scheduled SQL that builds features. |
-| One model per group | `GROUP BY` trains a separate model per store, region, or segment (example below). |
-| Hyperparameter search in SQL | Cross join a grid of settings and `GROUP BY` it; see the [example datasets](vignettes/datasets.qmd) vignette. |
+| Choosing a delivery window | [Compare prediction intervals](vignettes/prediction-intervals.qmd#matched-coverage) to see which method covers 9 in 10 orders with the shorter window. |
+| One model per group | `GROUP BY` trains a separate model per store, region or segment. See the [comparison with a group average](vignettes/grouped-models.qmd). |
+| Hyperparameter search in SQL | [Try six settings](vignettes/datasets.qmd#binary-with-a-grid-search-sex) and see why accuracy and log loss can favor different models. |
 | Models as data | Models are JSON strings in ordinary tables — versioned, diffed, joined, audited with SQL. |
 | Quick baselines during exploration | A few lines of SQL give a boosted-tree baseline and holdout metrics. |
 | Teaching and reproducible examples | The native trainer is deterministic and dependency-free. |
-| Local ticket / text NLP with other extensions | Pair community [`quackformers`](https://duckdb.org/community_extensions/extensions/quackformers.html) embeddings with duckboost multiclass — see [Local ticket NLP](vignettes/support-tickets-text.qmd). |
+| Routing support tickets | [Compare two ways to send messages to the right team](vignettes/support-tickets-text.qmd) using the ticket subject and body. |
 
 ### Example: one model per group
 
@@ -76,7 +79,7 @@ To check these models on held-out birds, follow [Train one model per group](vign
 
 ## Choosing a trainer
 
-All three paths produce the same model JSON, so scoring and SQL export behave the same whichever you use.
+All three paths use a common model format. You can use the same scoring and export functions even when different trainers learn different trees.
 
 1. **Native histogram trainer** (`backend = 'native'`, alias `'reference'`). Built into every duckboost build. Default.
 2. **XGBoost or LightGBM inside DuckDB** (`backend = 'xgboost'` or `'lightgbm'`). Needs a build with `DUCKBOOST_WITH_XGBOOST` / `DUCKBOOST_WITH_LIGHTGBM`. Check `duckboost_backends()`.
@@ -92,7 +95,7 @@ All three paths produce the same model JSON, so scoring and SQL export behave th
 | Regularization & sampling | L1 / L2 / `gamma`, row & column subsample, `class_weight` | Mapped subset of vendor knobs | Fully configurable |
 | Early stopping | `early_stopping_rounds` + `validation_fraction` or `is_validation` | Same options / mask (mapped to vendor APIs) | Yes |
 | Missing values | Per-split `default_left` (NaN) | Vendor semantics on import / native train | Vendor semantics |
-| Speed | Single-threaded histogram trainer | Multithreaded vendor histograms | Fast |
+| Parallel training | Large feature scans use [DuckDB’s thread budget](benchmarks.qmd) | Multithreaded vendor histograms | Set in the training library |
 | Determinism | Deterministic for a fixed seed and option map | Repeatable in practice with the seeds duckboost passes | Depends on your seeds |
 | CatBoost train | No | No public C API | Yes via import |
 

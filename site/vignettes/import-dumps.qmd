@@ -2,58 +2,72 @@
 title: "Import XGBoost, LightGBM, and CatBoost dumps"
 ---
 
-`duckboost_import(backend, dump)` turns a vendor dump into the same JSON model that `duckboost_predict` and `duckboost_to_sql` already understand. These examples use the fixtures under `test/sql/duckboost/data/` that `test/sql/duckboost/import_dumps.test` and `multiclass.test` load with `read_text`. A default `make` build can import these dumps; it does not link the vendor training libraries.
+If you train trees in R or Python, how do you know a nightly DuckDB job will make the same predictions? Start with a row right at a split threshold and another just above it. Those two rows expose the difference between a tree that uses `<` and one that uses `<=`.
 
-Imported models set `learning_rate` to 1. XGBoost and LightGBM dump leaf values already include learning-rate shrinkage and are imported unchanged, while CatBoost scale and bias are applied during import. LightGBM `<=` splits become duckboost `<` splits via `nextafter` toward `+∞`.
+After [installing duckboost](../getting-started.qmd), open any example and run it as written. The small models come from the [duckboost test files](https://github.com/JavOrraca/duckboost/tree/v0.1.1/test/sql/duckboost/data). Each SQL block includes its model between `$$` delimiters so you can try it without downloading files or installing the original trainer.
+
+For your own dump, replace the entire `$$…$$` value with `(SELECT content FROM read_text('path/to/model.json'))`. Keep the original feature order and preprocessing. Compare predictions with the original trainer on the same rows before [exporting a scoring query](train-predict-export.qmd).
 
 ## XGBoost JSON
 
-`dump_model(..., dump_format='json')`. The `yes` child is `feature < split_condition`. This stump predicts 0.5 at `f0 = 1` and -0.25 at `f0 = 2`.
+Use `dump_model(..., dump_format='json')`. This tree goes left only when `f0 < 1.5`. At exactly 1.5 it goes right and predicts −0.25. Compare that result with LightGBM below.
+
+<details>
+<summary>Run the XGBoost split example</summary>
 
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
+from _helpers.duckrun import REPO_ROOT, show
 
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE models AS
+dump = (REPO_ROOT / "test/sql/duckboost/data/xgb_stump.json").read_text()
+show(f"""
+LOAD duckboost;
+CREATE TEMP TABLE xgb_stump AS
 SELECT duckboost_import(
   'xgboost',
-  (SELECT content FROM read_text('test/sql/duckboost/data/xgb_stump.json')),
-  MAP {'task': 'regression', 'base_score': '0.0'}
-) AS model;
-SELECT
-  duckboost_predict(model, [1.0]) AS pred_1,
-  duckboost_predict(model, [2.0]) AS pred_2
-FROM models;
-""")
-```
-
-Passing a duckboost JSON document back through `duckboost_import` keeps the backend name. The test does that with the model just imported.
-
-## LightGBM text
-
-`booster_.save_model()` text. The left child is `feature <= threshold` in LightGBM; after import, `1.5` stays on the left leaf and the next representable double goes right.
-
-```{python}
-#| echo: false
-#| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE models AS
-SELECT duckboost_import(
-  'lightgbm',
-  (SELECT content FROM read_text('test/sql/duckboost/data/lgb_stump.txt'))
+  $$
+{dump}$$,
+  MAP {{'task': 'regression', 'base_score': '0.0'}}
 ) AS model;
 SELECT
   duckboost_predict(model, [1.5]) AS at_threshold,
   duckboost_predict(model, [1.5000001]) AS above_threshold
-FROM models;
+FROM xgb_stump;
 """)
 ```
+
+</details>
+
+Passing a duckboost JSON document back through `duckboost_import` keeps the backend name.
+
+## LightGBM text
+
+`booster_.save_model()` text. LightGBM uses `feature <= threshold` for the left child. Here `1.5` goes left (0.5), while `1.5000001` goes right (−0.25).
+
+<details>
+<summary>Run the LightGBM boundary check example</summary>
+
+```{python}
+#| echo: false
+#| output: asis
+dump = (REPO_ROOT / "test/sql/duckboost/data/lgb_stump.txt").read_text()
+show(f"""
+LOAD duckboost;
+CREATE TEMP TABLE lgb_stump AS
+SELECT duckboost_import(
+  'lightgbm',
+  $$
+{dump}$$
+) AS model;
+SELECT
+  duckboost_predict(model, [1.5]) AS at_threshold,
+  duckboost_predict(model, [1.5000001]) AS above_threshold
+FROM lgb_stump;
+""")
+```
+
+</details>
 
 `test/sql/duckboost/data/lgb_shrink.txt` is a second fixture with `leaf_value=2.0` and `shrinkage=0.1`. Because LightGBM already stores the shrunken value in `leaf_value`, the import test expects `duckboost_predict(model, []) = 2.0` without applying `shrinkage` again.
 
@@ -61,75 +75,92 @@ FROM models;
 
 `save_model(..., format='json')` float trees. A `FloatFeature` split is true when the value is greater than the border, which is the opposite direction from the reference trainer's `<` split. The stump fixture has `scale_and_bias` `[1.0, [0.1]]`, and the import test expects about 0.6 and -0.15.
 
+<details>
+<summary>Run the CatBoost scale and bias example</summary>
+
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE models AS
+dump = (REPO_ROOT / "test/sql/duckboost/data/catboost_stump.json").read_text()
+show(f"""
+LOAD duckboost;
+CREATE TEMP TABLE catboost_stump AS
 SELECT duckboost_import(
   'catboost',
-  (SELECT content FROM read_text('test/sql/duckboost/data/catboost_stump.json'))
+  $$
+{dump}$$
 ) AS model;
 SELECT
   duckboost_predict(model, [1.0]) AS pred_1,
   duckboost_predict(model, [2.0]) AS pred_2
-FROM models;
+FROM catboost_stump;
 """)
 ```
 
-A depth-2 oblivious tree in `catboost_depth2.json` expands to four leaf values. The import test expects 10, 20, 30, and 40 for the four sign combinations of two features:
+</details>
+
+A depth-2 oblivious tree in `catboost_depth2.json` expands to four leaf values. The four sign combinations of the two features should give 10, 20, 30 and 40 in that order.
+
+<details>
+<summary>Run the four CatBoost leaves example</summary>
 
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE models AS
+dump = (REPO_ROOT / "test/sql/duckboost/data/catboost_depth2.json").read_text()
+show(f"""
+LOAD duckboost;
+CREATE TEMP TABLE catboost_depth2 AS
 SELECT duckboost_import(
   'catboost',
-  (SELECT content FROM read_text('test/sql/duckboost/data/catboost_depth2.json'))
+  $$
+{dump}$$
 ) AS model;
 SELECT
   duckboost_predict(model, [-1.0, -1.0]) AS nn,
   duckboost_predict(model, [-1.0, 1.0]) AS np,
   duckboost_predict(model, [1.0, -1.0]) AS pn,
   duckboost_predict(model, [1.0, 1.0]) AS pp
-FROM models;
+FROM catboost_depth2;
 """)
 ```
+
+</details>
 
 ## Multiclass CatBoost
 
 `catboost_multiclass.json` stores class-blocked `leaf_values`. Import expands each oblivious tree into `n_classes` duckboost trees. `duckboost_predict` returns the argmax class index. The multiclass test expects class 0 at feature 1 and class 1 at feature 2, and the class probabilities sum to 1.
 
+<details>
+<summary>Run the CatBoost class probabilities example</summary>
+
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE models AS
+dump = (REPO_ROOT / "test/sql/duckboost/data/catboost_multiclass.json").read_text()
+show(f"""
+LOAD duckboost;
+CREATE TEMP TABLE catboost_multiclass AS
 SELECT duckboost_import(
   'catboost',
-  (SELECT content FROM read_text('test/sql/duckboost/data/catboost_multiclass.json'))
+  $$
+{dump}$$
 ) AS model;
 SELECT
   duckboost_predict(model, [1.0]) AS class_at_1,
   duckboost_predict(model, [2.0]) AS class_at_2,
   duckboost_predict_proba(model, [1.0]) AS proba_at_1
-FROM models;
+FROM catboost_multiclass;
 """)
 ```
 
+</details>
+
 ## Other fixtures
 
-These files are also covered by `test/sql/duckboost/cat_features.test`. They are real dumps, not snippets invented for the docs:
+Imported models set `learning_rate` to 1. XGBoost and LightGBM dump leaf values already include learning-rate shrinkage. CatBoost scale and bias are applied during import. LightGBM `<=` splits become duckboost `<` splits via `nextafter` toward `+∞`.
+
+The test suite also checks categorical features in these CatBoost dumps.
 
 - `catboost_onehot.json` — `OneHotFeature`
 - `catboost_ctr_counter.json`, `catboost_ctr_float_combo.json`, `catboost_ctr_onehot_combo.json` — `OnlineCtr` (Counter and Borders)

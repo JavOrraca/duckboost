@@ -10,12 +10,19 @@ SELECT extension_version FROM duckdb_extensions() WHERE extension_name = 'duckbo
 
 ## 0.1.1 (2026-12-13)
 
-### Compare interval widths at matched coverage
+### Compare delivery windows at matched coverage
 
-- The [prediction interval guide](https://javorraca.github.io/duckboost/vignettes/prediction-intervals.html#matched-coverage) now includes [runnable SQL](https://github.com/JavOrraca/duckboost/blob/v0.1.1/site/examples/interval-widths.sql) for comparing duckboost with a grouped historical median. Thanks to [RMANOV for raising the question](https://github.com/JavOrraca/duckboost/pull/50#issuecomment-7648596729) ([#53](https://github.com/JavOrraca/duckboost/issues/53)).
-- On 300 synthetic test rows, calibration increased duckboost’s mean width from 1.4674 to 1.4968 and coverage from 258 to 264 rows. With the same 90% calibration target, the grouped median covered 269 rows at mean width 1.6217.
-- A separate retrospective comparison matched both methods at 270/300 covered. Mean widths were 1.5344 for duckboost and 1.6288 for the grouped median. This diagnostic uses test outcomes and must stay out of deployment.
-- The SQL works with duckboost 0.1.0 on DuckDB 2.0.1 LTS. The extension API, saved models, calibration and scoring are unchanged.
+If two methods cover 9 out of 10 deliveries, which asks customers to set aside less time? Thanks to [RMANOV for raising the question](https://github.com/JavOrraca/duckboost/pull/50#issuecomment-7648596729) that inspired [#53](https://github.com/JavOrraca/duckboost/issues/53).
+
+- [Try 80%, 90% and 95% coverage](https://javorraca.github.io/duckboost/vignettes/prediction-intervals.html#matched-coverage) or [run the SQL](https://javorraca.github.io/duckboost/examples/interval-widths.sql). At 270 of 300 simulated deliveries, duckboost’s average window was 15.34 minutes versus 16.29 for the grouped median. That 5.8% difference uses actual outcomes to match coverage after testing.
+- With predictions fixed in advance, calibration increased duckboost’s coverage from 258 to 264 deliveries. The grouped median covered 269. Both fell short of the 90% goal. Keep adjustments based on test outcomes out of future predictions.
+- The updated guide expresses the [original tagged example](https://github.com/JavOrraca/duckboost/blob/v0.1.1/site/examples/interval-widths.sql) in minutes. Its original mean widths were 1.5344 and 1.6288 at matched coverage. Both versions run on duckboost 0.1.0 or later with DuckDB 2.0.1 LTS. The API, model format, calibration and scoring are unchanged.
+
+### More examples in the 0.1.1 field guide
+
+- [Fit your first model](https://javorraca.github.io/duckboost/getting-started.html) in one session. Then [compare predictions with a simple guess](https://javorraca.github.io/duckboost/vignettes/native-trainer.html) on 68 unseen penguins.
+- [Choose between models](https://javorraca.github.io/duckboost/vignettes/datasets.html#binary-with-a-grid-search-sex), [avoid data leakage](https://javorraca.github.io/duckboost/vignettes/split-and-preprocess.html) and [compare two ways to route support tickets](https://javorraca.github.io/duckboost/vignettes/support-tickets-text.html).
+- [Check imported trees at a split threshold](https://javorraca.github.io/duckboost/vignettes/import-dumps.html) and [verify exported SQL by ID](https://javorraca.github.io/duckboost/vignettes/train-predict-export.html) on rows excluded from training.
 
 ## 0.1.0 (2026-11-21)
 

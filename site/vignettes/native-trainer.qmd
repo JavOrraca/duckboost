@@ -1,12 +1,136 @@
 ---
 title: "Native histogram trainer"
+description: "Predict a penguin’s mass from field measurements, compare errors on unseen birds and check that exported SQL reproduces each prediction."
 ---
 
-The default duckboost trainer is a **dependency-free histogram GBDT**. Pass `backend = 'native'` (or the compatible alias `'reference'`). Model JSON still stores `"backend":"reference"` so older dumps keep loading.
+You have a penguin’s bill measurements, flipper length and island, but no scale. How close can you get to its weight? A simple guess is **4,000 grams**, the median mass among the training birds.
 
-This page walks through a realistic SQL path — categoricals, early stopping, feature importance, SQL export — then publishes small holdout benchmarks against the optional in-process LightGBM backend when it is linked.
+On 68 birds held out for testing, that guess missed by **696 grams** on average. The native trainer brought the average miss down to **275 grams**. Here’s how to check that result and take the model into a second DuckDB session.
+
+## Predict a penguin’s weight using its island and measurements {#end-to-end-penguins-with-a-categorical}
+
+Run the blocks in this section in order in one session after [installing duckboost](../getting-started.qmd). The [Palmer penguins](https://allisonhorst.github.io/palmerpenguins/) data includes three islands. Give each a numeric code and mark the feature as categorical so the trees can group islands without assuming a ranking.
+
+### Give each bird one job
+
+Split within each island. The trainer learns from 205 birds and uses 69 others to decide when to stop growing trees. Save the final 68 for the comparison.
+
+```{python}
+#| echo: false
+#| output: asis
+from _helpers.duckrun import show
+from _helpers.example_data import PENGUINS_FROM_URL
+
+split_sql = f"""
+LOAD duckboost;
+
+CREATE TEMP TABLE birds AS
+SELECT body_mass_g::DOUBLE AS mass_g, bill_length_mm, bill_depth_mm, flipper_length_mm,
+       CASE island WHEN 'Biscoe' THEN 0 WHEN 'Dream' THEN 1
+                   WHEN 'Torgersen' THEN 2 END AS island_id
+{PENGUINS_FROM_URL}
+WHERE body_mass_g IS NOT NULL AND island IS NOT NULL
+  AND bill_length_mm IS NOT NULL AND bill_depth_mm IS NOT NULL
+  AND flipper_length_mm IS NOT NULL;
+
+CREATE TEMP TABLE samples AS
+FROM duckboost_initial_validation_split(
+    'birds', prop := [0.6, 0.2], strata := island_id, seed := 42
+);
+"""
+show(split_sql + """
+SELECT split, count(*) AS birds FROM samples GROUP BY split ORDER BY split;
+""")
+```
+
+### Fit the model and inspect the splits
+
+The `WHERE` clause keeps test birds out of both estimates. The median uses only training birds. The model can fit up to 80 rounds, stopping after eight rounds without improvement on validation birds. It keeps the best round.
+
+```{python}
+#| echo: false
+#| output: asis
+fit_sql = """
+CREATE TEMP TABLE fit AS
+SELECT median(mass_g) FILTER (WHERE split = 'train') AS baseline_g,
+       duckboost_train(
+         mass_g, [bill_length_mm, bill_depth_mm, flipper_length_mm, island_id],
+         split = 'validation',
+         MAP {
+           'backend': 'native', 'n_estimators': '80',
+           'max_depth': '4', 'learning_rate': '0.1',
+           'min_samples_leaf': '5', 'reg_lambda': '1.0',
+           'early_stopping_rounds': '8', 'seed': '42',
+           'feature_names': 'bill_length_mm,bill_depth_mm,flipper_length_mm,island',
+           'categorical_features': 'island'
+         }
+       ) AS model
+FROM samples
+WHERE split IN ('train', 'validation');
+"""
+show(fit_sql + """
+SET VARIABLE native_model = (SELECT model FROM fit);
+SELECT variable, round(100 * importance, 1) AS gain_pct, frequency
+FROM duckboost_importance(getvariable('native_model'))
+ORDER BY importance DESC;
+""", setup=split_sql)
+```
+
+Flipper length accounts for **86.6% of the total gain** in this fit. Bill depth appears in more splits, but those splits contribute less improvement overall. Frequency counts how often a feature appears. Gain measures how much those splits helped during training.
+
+### Compare errors in grams
+
+Mean absolute error (MAE) gives every gram of error the same weight, whether the estimate was too high or too low. Lower is better.
+
+```{python}
+#| echo: false
+#| output: asis
+test_sql = """
+CREATE TEMP TABLE held_out AS
+SELECT row_number() OVER () AS bird_id, * EXCLUDE (split)
+FROM samples WHERE split = 'test';
+"""
+show(test_sql + """
+SELECT count(*) AS birds, round(avg(abs(mass_g - baseline_g)), 1) AS baseline_mae_g,
+       round(duckboost_evaluate_agg(
+         model, mass_g, [bill_length_mm, bill_depth_mm, flipper_length_mm, island_id],
+         MAP {'metric': 'mae'}
+       ), 1) AS model_mae_g
+FROM held_out, fit;
+""", setup=split_sql + fit_sql)
+```
+
+The average error drops by about **421 grams per bird** on this split. To see how the result varies by species, try [training one model per group](grouped-models.qmd).
+
+### Check the exported predictions
+
+Export the same fitted model. Keep `bird_id` so you can compare predictions even if the exported query returns rows in a different order.
+
+```{python}
+#| echo: false
+#| output: asis
+show("""
+SET VARIABLE score_sql = (
+  SELECT duckboost_to_sql(
+    model, 'held_out',
+    ['bill_length_mm', 'bill_depth_mm', 'flipper_length_mm', 'island_id'],
+    MAP {'keep_columns': 'bird_id', 'prediction_alias': 'pred_g'}
+  ) FROM fit
+);
+
+WITH exported AS (FROM query(getvariable('score_sql')))
+SELECT count(*) AS birds, max(abs(pred_g - duckboost_predict(
+         model, [bill_length_mm, bill_depth_mm, flipper_length_mm, island_id]
+       ))) AS largest_difference_g
+FROM exported JOIN held_out USING (bird_id), fit;
+""", setup=split_sql + fit_sql + test_sql)
+```
+
+All 68 predictions agree. To [score in another session](train-predict-export.qmd), copy the query returned by `SELECT getvariable('score_sql');`. Supply `held_out` with the same feature columns and ID. Reuse the island mapping above, since the exported query expects numeric codes. For a model that saves its own string dictionary, see [named-column models](split-and-preprocess.qmd#named-column-model).
 
 ## What the native trainer does
+
+The default trainer builds gradient-boosted trees using histograms. It ships with the extension and needs no vendor libraries. The options `'native'` and `'reference'` select the same trainer. Saved models use `"backend":"reference"` for compatibility.
 
 | Capability | Option / behavior |
 | --- | --- |
@@ -22,128 +146,6 @@ This page walks through a realistic SQL path — categoricals, early stopping, f
 For numeric features the trainer packs bin IDs into contiguous columns, scans the smaller child, and subtracts its histogram from the parent to obtain the sibling. Large feature scans can use DuckDB workers up to the configured thread budget. Ties are resolved in feature order. The trainer holds training rows in memory. [Measured time, memory and holdout quality](../benchmarks.qmd)
 
 With `class_weight='balanced'`, the native and linked trainers estimate multipliers from training sample weights. The validation loss uses those same multipliers. Changing only validation labels can affect early stopping. With early stopping disabled, the fixed-round training estimate stays the same.
-
-## End-to-end: penguins with a categorical
-
-Encode island as an integer category, mark it categorical, hold out 20% for early stopping, then inspect importance and export SQL.
-
-```{python}
-#| echo: false
-#| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD duckboost;
-CREATE TABLE penguins AS
-SELECT
-  body_mass_g::DOUBLE AS y,
-  bill_length_mm::DOUBLE AS bill_length_mm,
-  bill_depth_mm::DOUBLE AS bill_depth_mm,
-  flipper_length_mm::DOUBLE AS flipper_length_mm,
-  CASE island
-    WHEN 'Biscoe' THEN 0.0
-    WHEN 'Dream' THEN 1.0
-    WHEN 'Torgersen' THEN 2.0
-  END AS island_id
-FROM read_csv('https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv', nullstr = 'NA')
-WHERE body_mass_g IS NOT NULL
-  AND bill_length_mm IS NOT NULL
-  AND bill_depth_mm IS NOT NULL
-  AND flipper_length_mm IS NOT NULL
-  AND island IS NOT NULL;
-
-CREATE TABLE models AS
-SELECT duckboost_train(
-  y,
-  [bill_length_mm, bill_depth_mm, flipper_length_mm, island_id],
-  MAP {
-    'backend': 'native',
-    'n_estimators': '80',
-    'max_depth': '4',
-    'learning_rate': '0.1',
-    'min_samples_leaf': '5',
-    'reg_lambda': '1.0',
-    'early_stopping_rounds': '8',
-    'validation_fraction': '0.2',
-    'seed': '42',
-    'feature_names': 'bill_length_mm,bill_depth_mm,flipper_length_mm,island',
-    'categorical_features': 'island'
-  }
-) AS model
-FROM penguins;
-
-SELECT
-  model LIKE '%"backend":"reference"%' AS json_backend_reference,
-  length(regexp_extract_all(model, '"is_leaf":false')) AS n_splits,
-  round(duckboost_evaluate_agg(
-    model, y,
-    [bill_length_mm, bill_depth_mm, flipper_length_mm, island_id],
-    MAP {'metric': 'rmse'}
-  ), 1) AS training_rmse_g
-FROM models, penguins
-GROUP BY model;
-
-SET VARIABLE native_model = (SELECT model FROM models);
-SELECT variable, round(importance, 3) AS importance, frequency
-FROM duckboost_importance(getvariable('native_model'))
-ORDER BY importance DESC;
-""")
-```
-
-Export for scoring without calling the extension:
-
-```{python}
-#| echo: false
-#| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD duckboost;
-CREATE TABLE penguins AS
-SELECT
-  body_mass_g::DOUBLE AS y,
-  bill_length_mm::DOUBLE AS bill_length_mm,
-  bill_depth_mm::DOUBLE AS bill_depth_mm,
-  flipper_length_mm::DOUBLE AS flipper_length_mm,
-  CASE island
-    WHEN 'Biscoe' THEN 0.0
-    WHEN 'Dream' THEN 1.0
-    WHEN 'Torgersen' THEN 2.0
-  END AS island_id
-FROM read_csv('https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv', nullstr = 'NA')
-WHERE body_mass_g IS NOT NULL
-  AND bill_length_mm IS NOT NULL
-  AND bill_depth_mm IS NOT NULL
-  AND flipper_length_mm IS NOT NULL
-  AND island IS NOT NULL;
-
-CREATE TABLE models AS
-SELECT duckboost_train(
-  y,
-  [bill_length_mm, bill_depth_mm, flipper_length_mm, island_id],
-  MAP {
-    'backend': 'native',
-    'n_estimators': '20',
-    'max_depth': '3',
-    'learning_rate': '0.15',
-    'feature_names': 'bill_length_mm,bill_depth_mm,flipper_length_mm,island',
-    'categorical_features': 'island'
-  }
-) AS model
-FROM penguins;
-
-SELECT left(sql, 120) AS sql_prefix
-FROM (
-  SELECT duckboost_to_sql(
-    model,
-    'penguins',
-    ['bill_length_mm', 'bill_depth_mm', 'flipper_length_mm', 'island_id'],
-    MAP {'separate_trees': 'false', 'prediction_alias': 'pred', 'keep_columns': 'y'}
-  ) AS sql
-  FROM models
-);
-""")
-```
 
 ## Oblivious trees
 
@@ -188,7 +190,10 @@ GROUP BY model;
 
 ## Published benchmarks
 
-Holdout metrics on two repository CSVs. Splits are deterministic (hash of the feature vector + seed) so numbers are stable across renders. When this binary has LightGBM linked, the same grid is also trained with `backend = 'lightgbm'` for a side-by-side check — not a claim that native wins every time.
+Run each example in a fresh session. The iris example measures the share of test flowers classified correctly as setosa or another species. The penguin example uses sex in place of island and a different split. Its root mean squared error (RMSE) gives more weight to large misses, so compare it only with other RMSE values on the same birds.
+
+<details>
+<summary>Run the iris and penguin benchmarks</summary>
 
 ```{python}
 #| echo: false
@@ -374,12 +379,14 @@ ORDER BY b.trainer;
     )
 ```
 
-These figures are **smoke-level evidence**, not a bake-off. They show the native trainer learns useful structure on the shipped CSVs and stays in the same ballpark as LightGBM under a small shared grid when that backend is available.
+</details>
 
-For a larger (~200k row) synthetic holdout with wall times, see the [Native vs LightGBM benchmark](../benchmarks.qmd) page (`scripts/native_benchmark/run.py`).
+These checks use a single split of each small dataset. Use your own data and compare both trainers on the same test rows before choosing one.
+
+For timings on 200,000 synthetic rows, see the [training benchmarks](../benchmarks.qmd).
 
 ## Next
 
 - [SQL reference](../reference.qmd) for the full option map
-- [Import model dumps](import-dumps.qmd) when you outgrow the native surface
+- [Import model dumps](import-dumps.qmd) to score trees fitted in R or Python
 - [Train, predict, export](train-predict-export.qmd) for extension-free scoring

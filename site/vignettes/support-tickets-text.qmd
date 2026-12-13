@@ -1,329 +1,187 @@
 ---
 title: "Local ticket NLP with quackformers + duckboost"
+description: "Route support tickets to billing or technical support in DuckDB and check how often each method sends a ticket to the right team."
 ---
 
-Support tickets usually mix **free-form text** with a few structured columns. This vignette is an example of pairing **duckboost** with other DuckDB extensions to do that kind of NLP work **entirely inside DuckDB** — local embeddings, SQL labeling, and GBDT training/scoring — **without a separate Python/ML runtime or hosted model API**.
+“I was charged twice” sounds like a billing request. “The app crashes on startup” goes to technical support. Where would you send **“The app crashes when I try to pay”**?
 
-| Step | Extension | Role |
-| --- | --- | --- |
-| Embed subject + body | Community [`quackformers`](https://duckdb.org/community_extensions/extensions/quackformers.html) | `embed()` ≈ [`all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) (384-d) |
-| Optional ANN index | Core [`vss`](https://duckdb.org/docs/stable/core_extensions/vss.html) | HNSW over `FLOAT[384]` when the corpus is large |
-| Train / score | **duckboost** | Binary or multiclass GBDT on numeric features from those embeddings (+ any other columns) |
-
-duckboost only accepts `DOUBLE[]` features. Text enters the model **through embeddings** (and optional lexical extras), not as raw `VARCHAR`.
-
-The worked example routes tickets between two clearly different queues — **Technical Support** vs **Billing and Payments** — using a public support-ticket corpus. The same pattern extends to more labels once your taxonomy and prototypes are solid.
+We’ll compare two ways to route a ticket. One picks the queue whose description most closely matches the message. The other learns from tickets that already have a queue assigned. We’ll check both on the same 200 held-out tickets and look at the cases a person might want to review.
 
 ::: {.callout-note}
 ## Dataset
 
-Examples use a balanced English sample (400 tickets per queue) from Tobias Bueck's [Customer Support Tickets](https://huggingface.co/datasets/Tobi-Bueck/customer-support-tickets) corpus (also on [Kaggle](https://www.kaggle.com/datasets/tobiasbueck/email-ticket-text-german-classification)). The Hugging Face mirror is licensed **CC BY-NC 4.0** — non-commercial use with attribution. See [Credits](#credits).
+The data comes from Tobias Bueck’s [Customer Support Tickets](https://huggingface.co/datasets/Tobi-Bueck/customer-support-tickets) corpus. The Hugging Face mirror is licensed **CC BY-NC 4.0** for non-commercial use with attribution. See [Credits](#credits).
 :::
 
-::: {.callout-warning}
+::: {.callout-note}
 ## Docs execution on DuckDB 2.0.1
 
-This repository builds against DuckDB 2.0.1. Community `quackformers` may lag on the 2.0 CDN while clients catch up, so the **numbers on this page** use the **same MiniLM-L6-v2 model** offline via a cached Parquet sample. The SQL in the fences is the recipe for a DuckDB build where `INSTALL quackformers FROM community` works. Replace the precomputed `emb` column with `embed(text)::FLOAT[384]` when you run it yourself.
+Run the SQL in order in one fresh session where `quackformers` is available. The queries select 400 English messages per queue by hashing the text and compute embeddings locally. The published results use a seeded random sample of the same size and cached Parquet embeddings computed with [MiniLM](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) in Python. Your tickets, embeddings and scores can differ.
 :::
 
 ## 1. Load tickets from a public URL
 
-On a released DuckDB with `httpfs` / community autoload:
+Keep the queue that handled each ticket so we can check the predictions later. Only the subject and body go into the prediction.
 
 ```sql
-INSTALL httpfs; LOAD httpfs;
-INSTALL quackformers FROM community; LOAD quackformers;
+INSTALL duckboost FROM community;
+LOAD duckboost;
+INSTALL httpfs;
+LOAD httpfs;
+INSTALL quackformers FROM community;
+LOAD quackformers;
 
-CREATE TABLE tickets AS
+CREATE TEMP TABLE tickets AS
 SELECT
   row_number() OVER () AS ticket_id,
-  subject,
-  body,
   queue,
-  priority,
-  language,
-  type,
-  concat_ws(E'\n', subject, body) AS text
+  concat_ws(E'\n', trim(subject), trim(body)) AS text
 FROM read_csv(
   'https://huggingface.co/datasets/Tobi-Bueck/customer-support-tickets/resolve/main/aa_dataset-tickets-multi-lang-5-2-50-version.csv'
 )
 WHERE lower(language) = 'en'
   AND queue IN ('Technical Support', 'Billing and Payments')
-  AND subject IS NOT NULL
-  AND body IS NOT NULL;
+  AND trim(subject) <> '' AND trim(body) <> ''
+QUALIFY row_number() OVER (
+  PARTITION BY queue ORDER BY hash(subject, body), subject, body
+) <= 400;
 ```
 
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.ticket_nlp import show
+from _helpers.ticket_nlp import QUEUE_PROTOTYPES, show
 
-show("""
-SELECT
-  queue,
-  count(*) AS n,
-  round(avg(len(text)), 0) AS avg_chars
-FROM tickets_emb
-GROUP BY 1
-ORDER BY 1;
-""")
+counts = """
+SELECT queue, count(*) AS n, round(avg(len(text)), 0) AS avg_chars
+FROM tickets GROUP BY queue ORDER BY queue;
+"""
+show(counts, execute_sql=counts.replace("FROM tickets ", "FROM tickets_emb "))
 ```
 
 ## 2. Local embeddings with quackformers
 
+An **embedding** is a list of numbers that represents a message’s meaning. The goal is for “charged twice” and “duplicate payment” to look similar even though they share no words.
+
 ```sql
-CREATE TABLE tickets_emb AS
-SELECT
-  ticket_id, subject, body, queue, priority, language, type, text,
-  embed(text)::FLOAT[384] AS emb
+CREATE TEMP TABLE tickets_emb AS
+SELECT ticket_id, queue, text, embed(text)::FLOAT[384] AS emb
 FROM tickets;
 ```
 
-`embed()` returns a 384-d float vector (MiniLM). For a larger in-extension model, quackformers also exposes `embed_jina()` (768-d). Pair with core `vss` if you want an HNSW index over `emb` for nearest-ticket search at larger scale; this page uses direct cosine similarity.
+This example passes all 384 numbers to `duckboost_train` as a `DOUBLE[]`. For short categories like a plan name, [named-column models](split-and-preprocess.qmd#named-column-model) can learn a dictionary directly from strings.
 
 ## 3. Deterministic labels from a fixed label set
 
-Keep a small catalog of labels you control. Embed each prototype once with the same model, then assign every ticket the prototype with the highest cosine similarity. Same prototypes + same embedder ⇒ same labels.
+Write one description, or **prototype**, per queue. Use the same embedding model for descriptions and tickets. The higher the cosine similarity, the closer the match. This gives us a simple rule we can use even before we have labeled training data.
 
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.ticket_nlp import show
-
-show("""
-SELECT queue, prototype
-FROM label_prototypes
-ORDER BY queue;
-""")
-```
-
-```{python}
-#| echo: false
-#| output: asis
-from _helpers.ticket_nlp import show
-
-show(
-"""
-CREATE OR REPLACE TABLE ticket_labels AS
-SELECT
-  t.ticket_id,
-  t.queue AS gold_queue,
-  t.priority,
-  arg_max(p.queue, array_cosine_similarity(t.emb, p.emb)) AS assigned_queue,
-  max(array_cosine_similarity(t.emb, p.emb)) AS best_sim,
-  [
-    max(array_cosine_similarity(t.emb, p.emb)) FILTER (WHERE p.queue = 'Billing and Payments'),
-    max(array_cosine_similarity(t.emb, p.emb)) FILTER (WHERE p.queue = 'Technical Support'),
-    len(t.text)::DOUBLE,
-    (lower(t.priority) = 'high')::DOUBLE,
-    (lower(t.priority) = 'medium')::DOUBLE
-  ]::DOUBLE[] AS sim_features,
-  (list_transform(t.emb, lambda x: x::DOUBLE))::DOUBLE[] AS emb_features
-FROM tickets_emb t
-CROSS JOIN label_prototypes p
-GROUP BY t.ticket_id, t.queue, t.priority, t.text, t.emb;
-
-SELECT
-  round(avg((assigned_queue = gold_queue)::INT), 3) AS prototype_match_rate,
-  round(avg(best_sim), 3) AS mean_best_cosine
-FROM ticket_labels;
-""",
-"""
-CREATE OR REPLACE TABLE ticket_labels AS
-SELECT
-  t.ticket_id,
-  t.queue AS gold_queue,
-  t.priority,
-  arg_max(p.queue, array_cosine_similarity(t.emb, p.emb)) AS assigned_queue,
-  max(array_cosine_similarity(t.emb, p.emb)) AS best_sim,
-  [
-    max(array_cosine_similarity(t.emb, p.emb)) FILTER (WHERE p.queue = 'Billing and Payments'),
-    max(array_cosine_similarity(t.emb, p.emb)) FILTER (WHERE p.queue = 'Technical Support'),
-    len(t.text)::DOUBLE,
-    (lower(t.priority) = 'high')::DOUBLE,
-    (lower(t.priority) = 'medium')::DOUBLE
-  ]::DOUBLE[] AS sim_features,
-  (list_transform(t.emb, lambda x: x::DOUBLE))::DOUBLE[] AS emb_features
-FROM tickets_emb t
-CROSS JOIN label_prototypes p
-GROUP BY t.ticket_id, t.queue, t.priority, t.text, t.emb;
-
-SELECT
-  round(avg((assigned_queue = gold_queue)::INT), 3) AS prototype_match_rate,
-  round(avg(best_sim), 3) AS mean_best_cosine
-FROM ticket_labels;
-""",
+# The descriptions printed for readers match the cached prototype embeddings.
+values = ",\n".join(
+    "  ('{}',\n   '{}')".format(queue, text.replace("'", "''"))
+    for queue, text in QUEUE_PROTOTYPES
 )
+prototypes = f"""
+CREATE TEMP TABLE label_prototypes AS
+SELECT queue, prototype, embed(prototype)::FLOAT[384] AS emb
+FROM (VALUES
+{values}
+) AS labels(queue, prototype);
+"""
+matching = """
+CREATE TEMP TABLE matches AS
+SELECT t.ticket_id,
+       arg_max(p.queue, array_cosine_similarity(t.emb, p.emb)) AS assigned_queue
+FROM tickets_emb t CROSS JOIN label_prototypes p
+GROUP BY t.ticket_id;
+"""
+preview = """
+SELECT assigned_queue, count(*) AS tickets
+FROM matches GROUP BY assigned_queue ORDER BY assigned_queue;
+"""
+show(prototypes + matching + preview, execute_sql=matching + preview)
 ```
 
-Prototype matching is a **deterministic baseline / weak labeler**. When agents already set `queue` (as in this corpus), use gold labels for supervised training and keep Stage 3 for unlabeled tickets or low-confidence review (for example a small margin between the top two cosine scores).
+These counts show where the rule sends tickets. To see how often it gets the queue right, compare each suggestion with the recorded queue.
 
 ## 4. Train duckboost on embedding features
 
-Map the two queues to `{0, 1}`, hold out a stratified test split, and fit a binary native model on the **full 384-d embedding** (plus you can concatenate structured columns). Compact alternative: train only on the prototype cosine scores in `sim_features`.
+Use the recorded queue as the training label. Technical Support gets 1 and Billing and Payments gets 0. A stratified split keeps 100 tickets from each queue for testing. The model learns from the remaining 600.
 
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.ticket_nlp import show
+fit = """
+CREATE TEMP TABLE ticket_labels AS
+SELECT ticket_id, queue AS gold_queue,
+       (queue = 'Technical Support')::DOUBLE AS y,
+       emb::DOUBLE[] AS features
+FROM tickets_emb;
 
-show(
-"""
-CREATE OR REPLACE TABLE ticket_labels AS
-SELECT
-  t.ticket_id,
-  t.queue AS gold_queue,
-  (t.queue = 'Technical Support')::DOUBLE AS y,
-  (list_transform(t.emb, lambda x: x::DOUBLE))::DOUBLE[] AS features
-FROM tickets_emb t;
+CREATE TEMP TABLE ticket_model_rows AS
+FROM duckboost_initial_split(
+  'ticket_labels', prop := 0.75, strata := gold_queue, seed := 7
+);
 
-CREATE OR REPLACE TABLE ticket_model_rows AS
-SELECT l.*, s.split
-FROM ticket_labels l
-JOIN (
-  SELECT ticket_id, split
-  FROM duckboost_initial_split('ticket_labels', prop := 0.75, strata := gold_queue, seed := 7)
-) s USING (ticket_id);
-
-CREATE TABLE models AS
+CREATE TEMP TABLE models AS
 SELECT duckboost_train(
   y, features,
   MAP {
-    'backend': 'native',
-    'task': 'binary',
-    'n_estimators': '80',
-    'max_depth': '4',
-    'learning_rate': '0.1',
-    'colsample_bytree': '0.5',
-    'seed': '7'
+    'backend': 'native', 'task': 'binary',
+    'n_estimators': '80', 'max_depth': '4',
+    'learning_rate': '0.1', 'colsample_bytree': '0.5', 'seed': '7'
   }
 ) AS model
 FROM ticket_model_rows
 WHERE split = 'train';
-
-SELECT
-  round(duckboost_evaluate_agg(model, y, features, MAP {'metric': 'accuracy'}), 3) AS test_accuracy,
-  round(duckboost_evaluate_agg(model, y, features, MAP {'metric': 'logloss'}), 3) AS test_logloss
-FROM models, ticket_model_rows
-WHERE split = 'test';
-""",
 """
-CREATE OR REPLACE TABLE ticket_labels AS
-SELECT
-  t.ticket_id,
-  t.queue AS gold_queue,
-  (t.queue = 'Technical Support')::DOUBLE AS y,
-  (list_transform(t.emb, lambda x: x::DOUBLE))::DOUBLE[] AS features
-FROM tickets_emb t;
-
-CREATE OR REPLACE TABLE ticket_model_rows AS
-SELECT l.*, s.split
-FROM ticket_labels l
-JOIN (
-  SELECT ticket_id, split
-  FROM duckboost_initial_split('ticket_labels', prop := 0.75, strata := gold_queue, seed := 7)
-) s USING (ticket_id);
-
-CREATE TABLE models AS
-SELECT duckboost_train(
-  y, features,
-  MAP {
-    'backend': 'native',
-    'task': 'binary',
-    'n_estimators': '80',
-    'max_depth': '4',
-    'learning_rate': '0.1',
-    'colsample_bytree': '0.5',
-    'seed': '7'
-  }
-) AS model
-FROM ticket_model_rows
-WHERE split = 'train';
-
-SELECT
-  round(duckboost_evaluate_agg(model, y, features, MAP {'metric': 'accuracy'}), 3) AS test_accuracy,
-  round(duckboost_evaluate_agg(model, y, features, MAP {'metric': 'logloss'}), 3) AS test_logloss
-FROM models, ticket_model_rows
+evaluate = """
+SELECT count(*) AS tested,
+       count_if(assigned_queue = gold_queue) AS prototype_correct,
+       count_if((duckboost_predict(model, features) >= 0.5) = (y = 1)) AS model_correct,
+       round(duckboost_evaluate_agg(model, y, features,
+             MAP {'metric': 'logloss'}), 3) AS logloss
+FROM ticket_model_rows JOIN matches USING (ticket_id) CROSS JOIN models
 WHERE split = 'test';
-""",
-)
+"""
+show(fit + evaluate, execute_sql=matching + fit + evaluate)
 ```
 
-A few scored rows with class probabilities:
-
-```{python}
-#| echo: false
-#| output: asis
-from _helpers.ticket_nlp import show
-
-show(
-"""
-SELECT
-  gold_queue,
-  round(duckboost_predict(model, features), 0) AS pred_tech,
-  round(duckboost_predict_proba(model, features)[2], 3) AS p_technical
-FROM models, ticket_model_rows
-WHERE split = 'test'
-ORDER BY ticket_id
-LIMIT 8;
-""",
-"""
-CREATE OR REPLACE TABLE ticket_labels AS
-SELECT
-  t.ticket_id,
-  t.queue AS gold_queue,
-  (t.queue = 'Technical Support')::DOUBLE AS y,
-  (list_transform(t.emb, lambda x: x::DOUBLE))::DOUBLE[] AS features
-FROM tickets_emb t;
-
-CREATE OR REPLACE TABLE ticket_model_rows AS
-SELECT l.*, s.split
-FROM ticket_labels l
-JOIN (
-  SELECT ticket_id, split
-  FROM duckboost_initial_split('ticket_labels', prop := 0.75, strata := gold_queue, seed := 7)
-) s USING (ticket_id);
-
-CREATE TABLE models AS
-SELECT duckboost_train(
-  y, features,
-  MAP {
-    'backend': 'native',
-    'task': 'binary',
-    'n_estimators': '80',
-    'max_depth': '4',
-    'learning_rate': '0.1',
-    'colsample_bytree': '0.5',
-    'seed': '7'
-  }
-) AS model
-FROM ticket_model_rows
-WHERE split = 'train';
-
-SELECT
-  gold_queue,
-  round(duckboost_predict(model, features), 0) AS pred_tech,
-  round(duckboost_predict_proba(model, features)[2], 3) AS p_technical
-FROM models, ticket_model_rows
-WHERE split = 'test'
-ORDER BY ticket_id
-LIMIT 8;
-""",
-)
-```
+Compare the two counts of correctly routed tickets. Subtract either count from `tested` to see how many messages would have gone to the wrong team. Log loss also accounts for confidence. A confident mistake costs more than a close call, and lower scores are better.
 
 ## 5. Scoring and export
 
-Predict with `duckboost_predict` / `duckboost_predict_proba`, or emit plain SQL with `duckboost_to_sql` for inference sessions that do not load duckboost. Rebuilding features still needs `quackformers` (or a stored `emb` column) wherever you score new tickets.
+For this binary model, `duckboost_predict` gives the probability of Technical Support. We send a ticket there if the probability is at least 0.5. Sort by distance from 0.5 to find the eight closest calls. Would you let the system route these automatically?
+
+```{python}
+#| echo: false
+#| output: asis
+inspect = """
+WITH scored AS (
+  SELECT ticket_id, gold_queue, duckboost_predict(model, features) AS p
+  FROM models, ticket_model_rows WHERE split = 'test'
+)
+SELECT ticket_id, gold_queue,
+       CASE WHEN p >= 0.5 THEN 'Technical Support'
+            ELSE 'Billing and Payments' END AS predicted_queue,
+       round(p, 3) AS p_technical
+FROM scored ORDER BY abs(p - 0.5), ticket_id LIMIT 8;
+"""
+show(inspect, execute_sql=fit + inspect)
+```
+
+For a new ticket, embed the subject and body in the same order and call `duckboost_predict(model, emb::DOUBLE[])`. To see both probabilities, use `duckboost_predict_proba`. You can [export the trees with `duckboost_to_sql`](train-predict-export.qmd) for a scoring session without duckboost. Supply the same 384 numeric inputs in the same order, either from a stored embedding or by running the original embedding model.
 
 ## Adapting this to your tickets
 
 1. Keep a small `label_prototypes` table for your taxonomy (queues, priority bands, issue types, …).
 2. Embed ticket text with [`quackformers`](https://duckdb.org/community_extensions/extensions/quackformers.html) (`embed` or `embed_jina`).
-3. Assign weak labels from prototype cosine when gold labels are missing; prefer gold labels when agents already set them.
+3. Use the closest prototype to suggest a queue when labels are missing. Train on confirmed labels when you have them.
 4. Feed `emb::DOUBLE[]` and any structured columns into `duckboost_train`.
 5. Optionally index embeddings with core `vss` for nearest-neighbor triage at larger scale.
-6. For many overlapping queues, start with a coarse split (as here) or hierarchical routing before a flat multiclass over dozens of labels.
+6. If you want to send close calls to a person, choose the review threshold on validation tickets. Check the final rule on fresh tickets in the proportions your team actually receives.
 
 ## Credits
 

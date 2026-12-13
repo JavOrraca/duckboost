@@ -178,3 +178,76 @@ main.content .table {
 @include media-breakpoint-down(sm) {
   main.content .table { display: block; overflow-x: auto; }
 }
+
+// A direct link can scroll before Quarto replaces its initial 64px navbar
+// padding with the measured offset. Keep the heading visible in either case.
+body.nav-fixed:not([data-bs-offset]) main.content section:target {
+  scroll-margin-top: 64px;
+}
+
+// Expandable walkthroughs keep long SQL and its output together.
+main.content details:not([class]) {
+  min-width: 0;
+  margin-block: .9rem 1.35rem;
+  border-block: 1px solid $border-color;
+  > summary {
+    padding: .72rem .2rem;
+    font-weight: 650;
+    color: $link-color;
+    cursor: pointer;
+    &:hover { text-decoration: underline; }
+  }
+}
+
+// The common scale runs from 0 to 20 minutes. Mark the 15.5-minute limit.
+main.content .window-comparison {
+  .nav-link {
+    min-width: 4.5rem;
+    padding-block: .65rem;
+    transition: none;
+    color: $link-color;
+    font-weight: 650;
+    &.active { background: $body-emphasis-color; color: $body-bg; }
+  }
+  .tab-content {
+    padding: clamp(.85rem, 3vw, 1.5rem);
+    border: 1px solid $border-color;
+    background: $guide-panel;
+    font-variant-numeric: tabular-nums;
+  }
+  .tab-pane > :last-child { margin-bottom: 0; }
+  .window-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: baseline;
+    row-gap: .25rem;
+    margin-top: .85rem;
+    font-weight: 600;
+    strong { font-size: 1.18rem; color: $body-emphasis-color; }
+  }
+  .window-track {
+    grid-column: 1 / -1;
+    position: relative;
+    height: 1rem;
+    background: rgba($body-color, .09);
+    span { display: block; height: 100%; background: $window-model; }
+    &::after {
+      content: "";
+      position: absolute;
+      inset: -.25rem auto -.25rem 77.5%;
+      border-left: 2px dashed $body-emphasis-color;
+      box-shadow: -1px 0 $body-bg, 1px 0 $body-bg;
+    }
+  }
+  .window-row + .window-row .window-track span { background: $toc-active-border; }
+  .window-scale {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(3, 2fr) minmax(0, 1fr);
+    margin: .5rem 0 1rem;
+    color: $text-muted;
+    font-size: .8rem;
+    text-align: center;
+    span:first-child { text-align: left; }
+    span:last-child { justify-self: end; white-space: nowrap; }
+  }
+}
