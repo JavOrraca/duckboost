@@ -1,4 +1,4 @@
-"""Regression checks for the executable interval comparison in the field guide."""
+"""Regression checks for the executable interval comparison in the documentation."""
 
 from _helpers.duckrun import parse_json_sets, run_sql
 

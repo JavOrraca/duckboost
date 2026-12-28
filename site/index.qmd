@@ -2,7 +2,7 @@
 pagetitle: "Train trees. Ship SQL."
 description: "Train gradient-boosted trees inside DuckDB, score your data and export the fitted model as plain SQL."
 image: /field-guide/assets/share.png
-image-alt: "Train trees. Ship SQL. A golden duck leaves a branching wake beside the duckboost headline."
+image-alt: "Train trees. Ship SQL. A golden duck swims beside the duckboost headline."
 page-layout: custom
 title-block-style: none
 navbar: false
@@ -37,10 +37,9 @@ format:
       <div class="spread">
         <figure class="frontispiece">
           <div class="mat">
-            <img class="print" src="field-guide/assets/portrait-print.webp" alt="A golden duck swims across dark teal water, leaving a wake shaped like a branching tree." fetchpriority="high">
+            <img class="print" src="field-guide/assets/portrait-print.webp" alt="A golden duck swims across teal water. The ripples form a decision tree." fetchpriority="high">
           </div>
           <figcaption>
-            <cite>Branching Wake</cite>
             <a href="changelog.html">duckboost v0.2.0</a>
           </figcaption>
         </figure>

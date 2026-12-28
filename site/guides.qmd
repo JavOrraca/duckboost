@@ -2,7 +2,7 @@
 pagetitle: "Guides"
 description: "Fit a first model on Palmer penguins, then follow SQL walkthroughs for training, evaluating and deploying boosted trees in DuckDB."
 image: /field-guide/assets/share.png
-image-alt: "Train trees. Ship SQL. A golden duck leaves a branching wake beside the duckboost headline."
+image-alt: "Train trees. Ship SQL. A golden duck swims beside the duckboost headline."
 body-classes: guides-page
 guides-current: "page"
 page-layout: custom
@@ -34,7 +34,7 @@ format:
     </header>
 
     <section class="first-model" aria-labelledby="first-model-title">
-      <img class="wake-margin" src="field-guide/assets/wake-detail.webp" alt="">
+      <img class="guide-detail" src="field-guide/assets/water-detail.webp" alt="">
       <div class="first-model-story">
         <p class="guide-label">Start here</p>
         <h2 id="first-model-title">Fit your first <em>penguin model.</em></h2>

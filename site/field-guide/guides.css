@@ -20,7 +20,7 @@
   background: var(--ink);
   color: var(--paper);
 }
-.wake-margin { width: 100%; height: 100%; min-height: 0; object-fit: cover; object-position: 63% 65%; }
+.guide-detail { width: 100%; height: 100%; min-height: 0; object-fit: cover; object-position: 63% 65%; }
 .first-model-story { padding: clamp(1.5rem, 3.15vw, 3.25rem); }
 .guide-label, .model-notes h3, .path-index > span {
   margin: 0;
@@ -141,7 +141,7 @@
 @media (max-width: 46rem) {
   .guide-heading { grid-template-columns: 1fr; gap: .7rem; padding: 1.35rem 0; }
   .first-model { grid-template-columns: clamp(2rem, 9vw, 3.2rem) minmax(0, 1fr); }
-  .wake-margin { grid-row: 1 / 3; }
+  .guide-detail { grid-row: 1 / 3; }
   .first-model-story { padding: 1.45rem; }
   .first-model h2 { font-size: clamp(1.85rem, 6.5vw, 2.6rem); }
   .first-model-story > p:not(.guide-label) { font-size: 1rem; }

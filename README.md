@@ -1,10 +1,10 @@
-# duckboost <img src="site/images/duckboost-hex.png" align="right" height="138" alt="Duckboost hex sticker with a marigold duck and a branching wake" />
+# duckboost <img src="site/images/duckboost-hex.png" align="right" height="138" alt="duckboost hex sticker with a golden duck on teal water" />
 
 Experimental DuckDB extension for **SQL-native gradient boosting**: train dependency-free histogram gradient-boosted decision trees (“GBDT”) inside DuckDB (`backend = 'native'`), evaluate and inspect in SQL, export pure SQL for orbital-style inference, and optionally import XGBoost / LightGBM / CatBoost dumps when you need their full toolbox.
 
 **Documentation:** <https://javorraca.github.io/duckboost/> · [Getting started](https://javorraca.github.io/duckboost/getting-started.html) · [Use with an agent](https://javorraca.github.io/duckboost/agents.html) · [Native trainer vignette](https://javorraca.github.io/duckboost/vignettes/native-trainer.html) · [Changelog](CHANGELOG.md)
 
-Standalone [extension-template](https://github.com/duckdb/extension-template) repository targeting **DuckDB 2.0.1 LTS** (“Cinnamon Teal”). DuckDB 1.x clients cannot load it. Listed on [Community Extensions](https://duckdb.org/community_extensions/extensions/duckboost).
+Standalone [extension-template](https://github.com/duckdb/extension-template) repository targeting **DuckDB 2.0.1 LTS**. DuckDB 1.x clients cannot load it. Listed on [Community Extensions](https://duckdb.org/community_extensions/extensions/duckboost).
 
 ## Ask an agent
 

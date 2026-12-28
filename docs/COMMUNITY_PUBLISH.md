@@ -1,6 +1,6 @@
 # Publishing duckboost as a community extension
 
-duckboost targets DuckDB **2.0.1 LTS** (“Cinnamon Teal”) only. It is already listed at
+duckboost targets DuckDB **2.0.1 LTS** only. It is already listed at
 https://duckdb.org/community_extensions/extensions/duckboost (merged via
 [duckdb/community-extensions#3236](https://github.com/duckdb/community-extensions/pull/3236)).
 

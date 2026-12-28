@@ -19,7 +19,7 @@ website:
   repo-actions: [edit, issue]
   favicon: field-guide/assets/favicon.png
   image: /field-guide/assets/share.png
-  image-alt: "Train trees. Ship SQL. A golden duck leaves a branching wake beside the duckboost headline."
+  image-alt: "Train trees. Ship SQL. A golden duck swims beside the duckboost headline."
   open-graph: true
   twitter-card:
     card-style: summary_large_image
