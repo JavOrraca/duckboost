@@ -1,0 +1,19 @@
+# duckboost
+
+> Train, evaluate and export boosted trees in DuckDB 2.0.1 LTS. Check the installed extension's version and functions before using new APIs.
+
+## Start here
+
+- [Agent guide](https://javorraca.github.io/duckboost/AGENTS.md) has setup checks and runnable regression and classification SQL.
+- [First session](https://javorraca.github.io/duckboost/agents.html) explains the delivery examples.
+- [SQL reference](https://javorraca.github.io/duckboost/reference.html) covers signatures, options and return types.
+- [Changelog](https://javorraca.github.io/duckboost/changelog.html) distinguishes releases from development builds.
+
+## Workflows
+
+- [Splits and preprocessing](https://javorraca.github.io/duckboost/vignettes/split-and-preprocess.html)
+- [Regression and classification](https://javorraca.github.io/duckboost/vignettes/datasets.html)
+- [Export and verify plain SQL](https://javorraca.github.io/duckboost/vignettes/train-predict-export.html)
+- [Prediction intervals](https://javorraca.github.io/duckboost/vignettes/prediction-intervals.html)
+- [Vendor imports](https://javorraca.github.io/duckboost/vignettes/import-dumps.html)
+- [DuckDB 2.0 documentation index](https://duckdb.org/docs/2.0/llms.txt)

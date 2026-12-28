@@ -8,6 +8,15 @@ A build from a release tag reports that version, and any other commit reports it
 SELECT extension_version FROM duckdb_extensions() WHERE extension_name = 'duckboost';
 ```
 
+## 0.2.0 (2026-12-28)
+
+### Use duckboost with an agent
+
+- `SELECT duckboost_agent_guide();` returns the Markdown guide bundled with the extension. Discover it through `duckdb_extensions()` and `duckdb_functions()`. Reading the guide needs no file or network access.
+- The [agent walkthrough](https://javorraca.github.io/duckboost/agents.html) also works with 0.1.1. Use simulated deliveries to compare time estimates with a simple guess and count late trips that a classifier misses.
+- The optional [duckboost plugin](https://github.com/JavOrraca/duckboost-plugin) adds four skills for Codex and Claude Code covering setup, regression, classification and SQL export.
+- Builds and tests use the updated `v2.0-cyanoptera` extension tools with DuckDB 2.0.1 LTS.
+
 ## 0.1.1 (2026-12-13)
 
 ### Compare interval widths at matched coverage

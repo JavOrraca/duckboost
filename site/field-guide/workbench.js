@@ -22,6 +22,7 @@
     function activate(index) {
       resetCopy();
       active = index;
+      copy.setAttribute('aria-label', 'Copy ' + (panels[active].dataset.copyLabel || 'SQL'));
       tabs.forEach((tab, i) => {
         const selected = i === active;
         tab.setAttribute('aria-selected', String(selected));
@@ -54,12 +55,13 @@
       const request = copyRequest;
       const panel = panels[active];
       const code = panel.querySelector('pre code');
+      const subject = panel.dataset.copyLabel ? 'Prompt' : 'SQL';
       try {
         await navigator.clipboard.writeText(code.textContent);
         if (request !== copyRequest) return;
         label.textContent = 'Copied';
         status.setAttribute('data-silent', '');
-        status.textContent = 'SQL copied to clipboard.';
+        status.textContent = subject + ' copied to clipboard.';
         resetLabelTimer = setTimeout(resetCopy, 2000);
       } catch {
         if (request !== copyRequest) return;
@@ -69,7 +71,7 @@
         const selection = window.getSelection();
         selection.removeAllRanges();
         selection.addRange(range);
-        status.textContent = 'SQL selected. Use your device’s Copy command.';
+        status.textContent = subject + ' selected. Use your device’s Copy command.';
       }
     });
 

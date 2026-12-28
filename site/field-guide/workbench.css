@@ -70,6 +70,7 @@
 .sql-workbench .workbench-note { grid-area: note; border-left: 1px solid var(--workbench-rule); padding-left: clamp(1.3rem, 2.6vw, 2.75rem); }
 .sql-workbench .workbench-note h3 { margin: 0 0 .48rem; padding: 0; color: var(--workbench-cream); font: 400 clamp(1.25rem, 1.7vw, 1.65rem)/1.15 Georgia, serif; letter-spacing: -.025em; }
 .sql-workbench .workbench-note p { margin: 0; color: var(--workbench-muted); font-size: 1rem; line-height: 1.48; }
+.sql-workbench .workbench-note a { color: var(--workbench-amber); text-underline-offset: .16em; }
 .sql-workbench .workbench-note code { padding: 0; background: transparent; color: #e7dec0; font: .92em/1.4 var(--workbench-mono); }
 .sql-workbench pre.workbench-code {
   grid-area: code;
@@ -102,10 +103,17 @@
   .sql-workbench .workbench-note { border-left: 0; border-top: 1px dashed var(--workbench-rule); padding: .9rem 0 0; }
 }
 @media (max-width: 25rem) {
+  .sql-workbench [role="tablist"] { gap: 0; }
+  .sql-workbench [role="tab"] { padding-inline: .25rem; }
   .sql-workbench .workbench-header { align-items: start; }
   .sql-workbench .workbench-header h2 { flex: 1 0 100%; }
   .sql-workbench .workbench-engine { margin-left: 2.1rem; }
   .sql-workbench .workbench-tools { gap: 0 .28rem; }
   .sql-workbench .workbench-tools button { font-size: .94rem; }
   .sql-workbench .workbench-copy { min-width: 0; }
+}
+@media (max-width: 23rem) {
+  .sql-workbench .workbench-copy { padding: .5rem; }
+  .sql-workbench .workbench-copy span { display: none; }
+  .sql-workbench .workbench-status[data-silent] { position: static; width: auto; height: auto; clip-path: none; }
 }
