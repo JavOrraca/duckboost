@@ -5,10 +5,11 @@
   </header>
   <div class="workbench-body">
     <div class="workbench-tools" hidden>
-      <div role="tablist" aria-label="SQL examples">
+      <div role="tablist" aria-label="SQL examples and agent prompt">
         <button type="button" role="tab" id="workbench-install-tab" aria-controls="workbench-install" aria-selected="true">Install</button>
         <button type="button" role="tab" id="workbench-train-tab" aria-controls="workbench-train" aria-selected="false" tabindex="-1">Train</button>
         <button type="button" role="tab" id="workbench-export-tab" aria-controls="workbench-export" aria-selected="false" tabindex="-1">Export</button>
+        <button type="button" role="tab" id="workbench-agent-tab" aria-controls="workbench-agent" aria-selected="false" tabindex="-1">Agent</button>
       </div>
       <button type="button" class="workbench-copy" aria-label="Copy SQL">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1.3"/><path d="M10 3H4a2 2 0 0 0-2 2v6"/></svg>
@@ -18,7 +19,7 @@
     <div class="workbench-sample" id="workbench-install">
       <div class="workbench-note">
         <h3>Load the extension</h3>
-        <p>Install duckboost from the community repository. Load it each time you open a new DuckDB session.</p>
+        <p>Install duckboost from the community repository. Load it each time you open a new DuckDB session. You can also <a href="agents.html">ask an agent for help</a>.</p>
       </div>
       <pre class="workbench-code"><code><span class="workbench-comment">-- From the DuckDB shell</span>
 <span class="workbench-keyword">INSTALL</span> duckboost <span class="workbench-keyword">FROM</span> community;
@@ -45,6 +46,16 @@
 <span class="workbench-keyword">SELECT</span> <span class="workbench-fn">duckboost_to_sql</span>(
   model, <span class="workbench-str">'scoring_rows'</span>, [<span class="workbench-str">'x'</span>])
 <span class="workbench-keyword">FROM</span> fit;</code></pre>
+    </div>
+    <div class="workbench-sample" id="workbench-agent" data-copy-label="prompt">
+      <div class="workbench-note">
+        <h3>Ask an agent</h3>
+        <p>Paste this prompt into an agent with DuckDB access. Try two models on simulated data, then <a href="agents.html">ask about your own data</a>.</p>
+      </div>
+      <pre class="workbench-code"><code>Read https://javorraca.github.io/duckboost/AGENTS.md
+Check my DuckDB setup, then try the delivery examples.
+How far off are the time estimates?
+How many late trips did we miss?</code></pre>
     </div>
     <p class="workbench-status" role="status"></p>
   </div>

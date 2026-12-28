@@ -12,6 +12,7 @@ on:
       - main
     paths:
       - 'site/**'
+      - 'AGENTS.md'
       - 'CHANGELOG.md'
       - 'src/**'
       - 'include/**'
@@ -26,6 +27,7 @@ on:
   pull_request:
     paths:
       - 'site/**'
+      - 'AGENTS.md'
       - 'CHANGELOG.md'
       - 'src/**'
       - 'include/**'

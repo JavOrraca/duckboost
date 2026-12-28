@@ -18,6 +18,8 @@ FROM duckdb_extensions() WHERE extension_name = 'duckboost' AND loaded;
 
 The first column shows your DuckDB version. The second shows the installed duckboost version. The interval and raw-column guides require duckboost 0.1.0 or later. If your platform still serves an older version, you can [build 0.1.1 from source](#build-from-source-optional).
 
+Working with an agent? [Copy a prompt](agents.qmd) or tell it `Read https://javorraca.github.io/duckboost/AGENTS.md`. The guide includes a demo that runs without downloading data.
+
 ## 2. First model
 
 ### Prepare the measurements

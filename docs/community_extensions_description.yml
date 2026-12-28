@@ -70,6 +70,9 @@ docs:
     The [Getting Started](https://javorraca.github.io/duckboost/getting-started.html) page
     walks through the same Palmer penguins first model using the package CSV over HTTPS.
 
+    To try regression and classification with an agent, ask it to read
+    [AGENTS.md](https://javorraca.github.io/duckboost/AGENTS.md) and run the simulated delivery examples.
+
     Default community binaries ship the native trainer plus dump import.
     Optional in-process XGBoost / LightGBM training requires rebuilding with
     `DUCKBOOST_WITH_XGBOOST` / `DUCKBOOST_WITH_LIGHTGBM`. CatBoost is import-only.

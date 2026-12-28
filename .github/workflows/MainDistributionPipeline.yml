@@ -5,19 +5,23 @@
 name: Main Extension Distribution Pipeline
 on:
   push:
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'LICENSE'
-      - 'EXTRACT_SOURCE.txt'
-      - 'site/**'
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - '!LICENSE'
+      - '!EXTRACT_SOURCE.txt'
+      - '!site/**'
+      - 'AGENTS.md' # Compiled into the extension.
   pull_request:
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'LICENSE'
-      - 'EXTRACT_SOURCE.txt'
-      - 'site/**'
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - '!LICENSE'
+      - '!EXTRACT_SOURCE.txt'
+      - '!site/**'
+      - 'AGENTS.md'
   workflow_dispatch:
 
 concurrency:

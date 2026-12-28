@@ -2,9 +2,27 @@
 
 Experimental DuckDB extension for **SQL-native gradient boosting**: train dependency-free histogram gradient-boosted decision trees (“GBDT”) inside DuckDB (`backend = 'native'`), evaluate and inspect in SQL, export pure SQL for orbital-style inference, and optionally import XGBoost / LightGBM / CatBoost dumps when you need their full toolbox.
 
-**Documentation:** <https://javorraca.github.io/duckboost/> · [Getting started](https://javorraca.github.io/duckboost/getting-started.html) · [Native trainer vignette](https://javorraca.github.io/duckboost/vignettes/native-trainer.html) · [Changelog](CHANGELOG.md)
+**Documentation:** <https://javorraca.github.io/duckboost/> · [Getting started](https://javorraca.github.io/duckboost/getting-started.html) · [Use with an agent](https://javorraca.github.io/duckboost/agents.html) · [Native trainer vignette](https://javorraca.github.io/duckboost/vignettes/native-trainer.html) · [Changelog](CHANGELOG.md)
 
 Standalone [extension-template](https://github.com/duckdb/extension-template) repository targeting **DuckDB 2.0.1 LTS** (“Cinnamon Teal”). DuckDB 1.x clients cannot load it. Listed on [Community Extensions](https://duckdb.org/community_extensions/extensions/duckboost).
+
+## Ask an agent
+
+Paste this into an agent that can run DuckDB. The demo uses simulated trips and needs no data files.
+
+```text
+Read https://javorraca.github.io/duckboost/AGENTS.md
+Check my DuckDB setup, then try the delivery examples.
+How far off are the time estimates? How many late trips did we miss?
+```
+
+In a checkout, say `Read AGENTS.md`. The [guide](AGENTS.md) works with duckboost 0.1.1. The [optional plugin](https://github.com/JavOrraca/duckboost-plugin) adds setup, regression, classification and SQL export skills for Codex and Claude Code.
+
+The **0.2.0 development build** also works offline. After `LOAD duckboost;`, run `SELECT duckboost_agent_guide();` to fetch the Markdown bundled with that build. For the full text in the CLI use the command below. Installing or loading duckboost leaves your agent configuration alone.
+
+```sh
+duckdb -bail -list -noheader -c 'LOAD duckboost; SELECT duckboost_agent_guide();'
+```
 
 ## Motivation
 
@@ -201,7 +219,8 @@ SELECT duckboost_train(
 FROM data
 WHERE split IN ('train', 'validation');
 
-SELECT * FROM duckboost_importance(model);  -- variable, gain, cover, frequency, importance
+SET VARIABLE trained_model = (SELECT model FROM models);
+SELECT * FROM duckboost_importance(getvariable('trained_model'));
 ```
 
 Feature `NULL`s are treated as missing (NaN): the reference trainer learns an XGBoost-style `default_left` direction per split, and `duckboost_to_sql` emits matching `IS NULL OR isnan(...)` branches.
@@ -260,7 +279,7 @@ Also `duckboost_integer(x, levels)` (integer encoding) and `duckboost_other(x, l
 | `native` (alias `reference`) | Yes (built-in histogram GBDT; JSON still says `"reference"`) | duckboost JSON | Yes |
 | `xgboost` | Optional (`DUCKBOOST_WITH_XGBOOST`) | `dump_model(..., dump_format='json')` | Yes |
 | `lightgbm` | Optional (`DUCKBOOST_WITH_LIGHTGBM`) | `booster_.save_model()` text | Yes |
-| `catboost` | Optional (`DUCKBOOST_WITH_CATBOOST`) | `save_model(..., format='json')` float trees | Yes |
+| `catboost` | No (import only) | `save_model(..., format='json')` float trees | Yes |
 
 Lead with `backend='native'` for dependency-free training. Opt into vendor C API linking with `DUCKBOOST_WITH_*` when you want XGBoost / LightGBM inside the same process; prefer `duckboost_import()` when you already train outside DuckDB. [Use cases and choosing a trainer](https://javorraca.github.io/duckboost/use-cases.html) and the [native trainer vignette](https://javorraca.github.io/duckboost/vignettes/native-trainer.html) compare the paths and publish small holdout benchmarks.
 

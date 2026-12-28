@@ -1,0 +1,29 @@
+# name: test/sql/duckboost/agent_guide.test
+# description: The offline agent guide matches the source and is discoverable from SQL
+# group: [duckboost]
+
+require duckboost
+
+query I
+SELECT duckboost_agent_guide() = content FROM read_text('AGENTS.md');
+----
+true
+
+query I
+SELECT contains(description, 'duckboost_agent_guide()')
+FROM duckdb_extensions() WHERE extension_name = 'duckboost' AND loaded;
+----
+true
+
+query I
+SELECT contains(description, 'AGENTS.md') AND list_contains(examples, 'SELECT duckboost_agent_guide();')
+FROM duckdb_functions() WHERE function_name = 'duckboost_agent_guide';
+----
+true
+
+# Catch new APIs that have not made it into the guide.
+query T
+SELECT DISTINCT function_name FROM duckdb_functions()
+WHERE starts_with(function_name, 'duckboost_')
+  AND NOT list_contains(regexp_extract_all(duckboost_agent_guide(), 'duckboost_[a-z_0-9]+'), function_name);
+----

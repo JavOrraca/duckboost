@@ -137,6 +137,14 @@ DUCKBOOST_NATIVE_TRAIN_TEST=1 make test T=test/sql/duckboost/native_train.test
 
 ## GitHub Pages (`site/`)
 
+The root [AGENTS.md](AGENTS.md) is the public guide for **users** of duckboost.
+CMake embeds it in `duckboost_agent_guide()`. Quarto publishes the same file at
+`/duckboost/AGENTS.md` and runs its SQL examples when rendering `agents.qmd`.
+Keep all SQL fences runnable in order in one in-memory session with duckboost
+already available. Keep contributor instructions and local settings out of the guide.
+Rebuild before rendering after edits. The optional
+[agent plugin](https://github.com/JavOrraca/duckboost-plugin) has its own version.
+
 `.github/workflows/publish-docs.yml` builds DuckDB with duckboost, renders
 `site/` from scratch with Quarto, and deploys to Pages on pushes to `main`.
 

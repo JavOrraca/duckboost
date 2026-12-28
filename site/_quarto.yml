@@ -1,10 +1,13 @@
 project:
   type: website
   execute-dir: project
-  post-render: _helpers/og_url.py
+  post-render:
+    - _helpers/og_url.py
+    - _helpers/agent_guide.py
   resources:
     - field-guide/**
     - images/duckboost-hex.svg
+    - llms.txt
 
 website:
   title: "duckboost"

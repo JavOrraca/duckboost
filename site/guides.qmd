@@ -64,6 +64,7 @@ format:
         <p>Start with data you can inspect. Split the rows before learning any preprocessing values, then fit and inspect your trees.</p>
       </div>
       <ul class="guide-list">
+        <li><a href="agents.html"><strong>Ask an agent to try duckboost</strong><span>Copy a prompt, check the setup and see how often a model misses late deliveries. No data file needed.</span></a></li>
         <li><a href="vignettes/datasets.html"><strong>Practice with iris and penguins</strong><span>Read public CSVs, predict a species, and compare classification with body-mass regression.</span></a></li>
         <li><a href="vignettes/split-and-preprocess.html"><strong>Split rows and prepare features</strong><span>Set aside validation and test rows. Learn medians and category levels on training data, then save them with a named-column model.</span></a></li>
         <li><a href="vignettes/native-trainer.html"><strong>Work with the native trainer</strong><span>Can field measurements beat a guess of 4,000 grams? Test on 68 penguins and see which measurement helped most.</span></a></li>

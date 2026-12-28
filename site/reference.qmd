@@ -89,8 +89,9 @@ format:
       </ul>
     </details>
     <details class="reference-group">
-      <summary>Build information</summary>
+      <summary>Setup and help</summary>
       <ul>
+        <li><a href="#duckboost_agent_guide"><span>duckboost_</span><wbr>agent_guide</a></li>
         <li><a href="#duckboost_backends"><span>duckboost_</span><wbr>backends</a></li>
         <li><a href="#duckboost_build_info"><span>duckboost_</span><wbr>build_info</a></li>
       </ul>
@@ -574,6 +575,20 @@ SELECT variable, round(importance, 3) AS importance, frequency
 FROM duckboost_importance(getvariable('trained_model'))
 ORDER BY importance DESC;
 """)
+```
+
+## `duckboost_agent_guide`
+
+Scalar. `duckboost_agent_guide() -> VARCHAR` returns the full Markdown guide bundled with this build. Reading it requires no network or file access. Available in the **0.2.0 development build**. With 0.1.1 use the [online guide](agents.qmd).
+
+```{python}
+#| echo: false
+#| output: asis
+from _helpers.duckrun import show
+
+show("""
+SELECT split_part(duckboost_agent_guide(), chr(10), 1) AS guide_title;
+""", setup="LOAD duckboost;")
 ```
 
 ## `duckboost_backends`

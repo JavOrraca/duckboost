@@ -10,7 +10,21 @@ set(LOADABLE_EXTENSION_NAME ${TARGET_NAME}_loadable_extension)
 
 project(DuckboostExtension)
 
-include_directories(include)
+# Embed the checked-in guide without interpreting Markdown as C++ source. Byte
+# escapes preserve UTF-8 and splitting at newlines keeps literals short.
+set_property(
+  DIRECTORY
+  APPEND
+  PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/AGENTS.md")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/AGENTS.md" DUCKBOOST_GUIDE HEX)
+string(REGEX REPLACE "(..)" "\\\\x\\1" DUCKBOOST_GUIDE "${DUCKBOOST_GUIDE}")
+string(REPLACE "\\x0a" "\\x0a\"\n\"" DUCKBOOST_GUIDE "${DUCKBOOST_GUIDE}")
+file(
+  GENERATE
+  OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/duckboost_agent_guide.hpp"
+  CONTENT "constexpr char DUCKBOOST_AGENT_GUIDE[] = \"${DUCKBOOST_GUIDE}\";\n")
+
+include_directories(include "${CMAKE_CURRENT_BINARY_DIR}")
 
 set(EXTENSION_SOURCES
     duckboost_extension.cpp
