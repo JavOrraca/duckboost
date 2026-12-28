@@ -1,4 +1,4 @@
-"""Render the Field Guide hex sticker from SVG to the PNG used in the README.
+"""Render the duckboost hex sticker from SVG to the PNG used in the README.
 
     python3 site/_helpers/make_logo.py [--chrome /usr/bin/google-chrome-stable]
 """
