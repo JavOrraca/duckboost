@@ -579,7 +579,7 @@ ORDER BY importance DESC;
 
 ## `duckboost_agent_guide`
 
-Scalar. `duckboost_agent_guide() -> VARCHAR` returns the full Markdown guide bundled with this build. Reading it requires no network or file access. Available in the **0.2.0 development build**. With 0.1.1 use the [online guide](agents.qmd).
+Scalar. `duckboost_agent_guide() -> VARCHAR` returns the full Markdown guide bundled with this build. Reading it requires no network or file access. Available since **duckboost 0.2.0**. With 0.1.1 use the [online guide](agents.qmd).
 
 ```{python}
 #| echo: false

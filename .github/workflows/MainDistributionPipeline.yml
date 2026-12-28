@@ -31,20 +31,20 @@ concurrency:
 jobs:
   duckdb-stable-build:
     name: Build extension binaries
-    uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@43dae9ec2b843bf9c6200ea4bbe5ad703cd01f77
+    uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@e97b2bf7210a29f58546bbdce4e8ac169316377c
     with:
       # Engine ABI label for the release artifacts.
       duckdb_version: v2.0.1
       # Exact checkout SHA for the v2.0.1 release tag.
       duckdb_commit: 8d78114e90a53823803660bf821f6073ac87da8c
-      ci_tools_version: 43dae9ec2b843bf9c6200ea4bbe5ad703cd01f77
+      ci_tools_version: e97b2bf7210a29f58546bbdce4e8ac169316377c
       extension_name: duckboost
 
   code-quality-check:
     name: Code Quality Check
-    uses: duckdb/extension-ci-tools/.github/workflows/_extension_code_quality.yml@43dae9ec2b843bf9c6200ea4bbe5ad703cd01f77
+    uses: duckdb/extension-ci-tools/.github/workflows/_extension_code_quality.yml@e97b2bf7210a29f58546bbdce4e8ac169316377c
     with:
       duckdb_version: v2.0.1
-      ci_tools_version: 43dae9ec2b843bf9c6200ea4bbe5ad703cd01f77
+      ci_tools_version: e97b2bf7210a29f58546bbdce4e8ac169316377c
       extension_name: duckboost
       format_checks: 'format'

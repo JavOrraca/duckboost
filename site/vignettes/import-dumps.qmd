@@ -4,7 +4,7 @@ title: "Import XGBoost, LightGBM, and CatBoost dumps"
 
 If you train trees in R or Python, how do you know a nightly DuckDB job will make the same predictions? Start with a row right at a split threshold and another just above it. Those two rows expose the difference between a tree that uses `<` and one that uses `<=`.
 
-After [installing duckboost](../getting-started.qmd), open any example and run it as written. The small models come from the [duckboost test files](https://github.com/JavOrraca/duckboost/tree/v0.1.1/test/sql/duckboost/data). Each SQL block includes its model between `$$` delimiters so you can try it without downloading files or installing the original trainer.
+After [installing duckboost](../getting-started.qmd), open any example and run it as written. The small models come from the [duckboost test files](https://github.com/JavOrraca/duckboost/tree/v0.2.0/test/sql/duckboost/data). Each SQL block includes its model between `$$` delimiters so you can try it without downloading files or installing the original trainer.
 
 For your own dump, replace the entire `$$…$$` value with `(SELECT content FROM read_text('path/to/model.json'))`. Keep the original feature order and preprocessing. Compare predictions with the original trainer on the same rows before [exporting a scoring query](train-predict-export.qmd).
 

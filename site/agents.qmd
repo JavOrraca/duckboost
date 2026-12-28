@@ -79,7 +79,7 @@ A good answer explains which rows were left out, whether the model beat the simp
 
 ### Read the installed copy offline
 
-The **0.2.0 development build** includes the guide. To check your installation, run this after loading duckboost.
+**duckboost 0.2.0** includes the guide. To check your installation, run this after loading duckboost.
 
 ```sql
 SELECT EXISTS (

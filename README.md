@@ -18,7 +18,7 @@ How far off are the time estimates? How many late trips did we miss?
 
 In a checkout, say `Read AGENTS.md`. The [guide](AGENTS.md) works with duckboost 0.1.1. The [optional plugin](https://github.com/JavOrraca/duckboost-plugin) adds setup, regression, classification and SQL export skills for Codex and Claude Code.
 
-The **0.2.0 development build** also works offline. After `LOAD duckboost;`, run `SELECT duckboost_agent_guide();` to fetch the Markdown bundled with that build. For the full text in the CLI use the command below. Installing or loading duckboost leaves your agent configuration alone.
+**duckboost 0.2.0** also works offline. After `LOAD duckboost;`, run `SELECT duckboost_agent_guide();` to fetch the Markdown bundled with that build. For the full text in the CLI use the command below. Installing or loading duckboost leaves your agent configuration alone.
 
 ```sh
 duckdb -bail -list -noheader -c 'LOAD duckboost; SELECT duckboost_agent_guide();'
@@ -109,7 +109,7 @@ duckdb -bail < site/examples/interval-widths.sql
 For contributors or custom builds you need `git`, a C++17 compiler, `cmake`, and `make` (optional: `ninja`):
 
 ```bash
-git clone --branch v0.1.1 --recurse-submodules https://github.com/JavOrraca/duckboost.git
+git clone --branch v0.2.0 --recurse-submodules https://github.com/JavOrraca/duckboost.git
 cd duckboost
 make
 ./build/release/duckdb -unsigned

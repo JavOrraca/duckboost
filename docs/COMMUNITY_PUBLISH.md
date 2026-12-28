@@ -4,13 +4,13 @@ duckboost targets DuckDB **2.0.1 LTS** (“Cinnamon Teal”) only. It is already
 https://duckdb.org/community_extensions/extensions/duckboost (merged via
 [duckdb/community-extensions#3236](https://github.com/duckdb/community-extensions/pull/3236)).
 
-The release candidate uses these pins. The [community build](https://github.com/duckdb/community-extensions/blob/main/.github/workflows/build.yml) still defaulted to 2.0.0 at catalog commit `f47566c7` on November 21, 2026.
+The [community build](https://github.com/duckdb/community-extensions/blob/e13b63f7cbed4c94a529774f9e34a8c1293a1418/.github/workflows/build.yml) uses DuckDB v2.0.1 and the v2.0-cyanoptera tools branch. Local builds and release checks pin the following commits.
 
 | Input | Value |
 | --- | --- |
 | `duckdb_version` | `v2.0.1` |
 | `duckdb_commit` | `8d78114e90a53823803660bf821f6073ac87da8c` |
-| `ci_tools_version` | `43dae9ec2b843bf9c6200ea4bbe5ad703cd01f77` (v2.0-cyanoptera) |
+| `ci_tools_version` | `e97b2bf7210a29f58546bbdce4e8ac169316377c` (v2.0-cyanoptera) |
 
 Announcement: https://duckdb.org/2026/11/20/announcing-duckdb-201
 
@@ -55,8 +55,8 @@ LOAD duckboost;
    table is not all `NULL` (community docs merge this CSV over
    `duckdb_functions()`).
 8. Do **not** add `variegata` (v1.5.x track) or `ref_next`. duckboost is 2.0-only.
-9. Note: DuckDB no longer builds community extensions for `osx_amd64`
-   (Intel Mac). Users on that platform need to build from source or use arm64.
+9. Intel Mac (`osx_amd64`) builds are [best effort](https://duckdb.org/docs/2.0/extensions/community_extensions).
+   Check platform availability before suggesting a community install.
 
 ## Open / update the community-extensions PR
 
@@ -69,7 +69,7 @@ LOAD duckboost;
    directory if needed). This is the same pattern as the `h3` extension.
 4. Open a PR. Community CI builds and tests via
    `extension-ci-tools` `@v2.0-cyanoptera`.
-5. In the PR checks, record the engine and tools actually selected by upstream. A successful 2.0.0 job verifies that engine only.
+5. In the PR checks, record the engine and tools actually selected by upstream. Verify the selected version matches the release target.
 
 Official docs: https://duckdb.org/community_extensions/documentation.html
 

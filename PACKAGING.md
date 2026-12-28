@@ -8,7 +8,7 @@ targets DuckDB **2.0.1 LTS** (“Cinnamon Teal”):
 | --- | --- |
 | `duckdb` submodule | `8d78114e90a53823803660bf821f6073ac87da8c` (`v2.0.1`) |
 | Local binary footer | `v2.0.1` |
-| `extension-ci-tools` | `v2.0-cyanoptera` (`43dae9ec2b843bf9c6200ea4bbe5ad703cd01f77`) |
+| `extension-ci-tools` | `v2.0-cyanoptera` (`e97b2bf7210a29f58546bbdce4e8ac169316377c`) |
 
 Optional ML vendor libraries stay out of the default community binary.
 
@@ -22,7 +22,7 @@ template uses both:
 - `duckdb` is the engine the local shell and tests link against.
 
 Community CI ignores these submodule SHAs and builds from its own DuckDB pin
-plus your `repo.ref`. At release preparation on November 21 its default was still 2.0.0.
+plus your `repo.ref`. The [community workflow](https://github.com/duckdb/community-extensions/blob/e13b63f7cbed4c94a529774f9e34a8c1293a1418/.github/workflows/build.yml) targets v2.0.1.
 Check the current workflow and confirm the deployed package in a clean 2.0.1 CLI.
 
 ## Build
@@ -143,7 +143,9 @@ CMake embeds it in `duckboost_agent_guide()`. Quarto publishes the same file at
 Keep all SQL fences runnable in order in one in-memory session with duckboost
 already available. Keep contributor instructions and local settings out of the guide.
 Rebuild before rendering after edits. The optional
-[agent plugin](https://github.com/JavOrraca/duckboost-plugin) has its own version.
+[agent plugin](https://github.com/JavOrraca/duckboost-plugin) normally uses the same release version as duckboost.
+Check the two marketplace entries, plugin manifests, archives and release tag
+together. Document any intentional version difference in the release notes.
 
 `.github/workflows/publish-docs.yml` builds DuckDB with duckboost, renders
 `site/` from scratch with Quarto, and deploys to Pages on pushes to `main`.
@@ -169,9 +171,9 @@ Unreleased changes go under `## X.Y.Z (unreleased)` at the top of
 
    ```bash
    git switch main && git pull
-   git tag -a v0.1.1 "$release_commit" -m "duckboost 0.1.1"
-   git push origin v0.1.1
-   gh release create v0.1.1 --title "duckboost 0.1.1" --verify-tag --latest --notes-file "$release_notes_file"
+   git tag -a v0.2.0 "$release_commit" -m "duckboost 0.2.0"
+   git push origin v0.2.0
+   gh release create v0.2.0 --title "duckboost 0.2.0" --verify-tag --latest --notes-file "$release_notes_file"
    ```
 
 3. Confirm:
