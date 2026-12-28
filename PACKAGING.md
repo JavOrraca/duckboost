@@ -2,7 +2,7 @@
 
 This repository is a standalone DuckDB extension in the
 [extension-template](https://github.com/duckdb/extension-template) layout. It
-targets DuckDB **2.0.1 LTS** (“Cinnamon Teal”):
+targets DuckDB **2.0.1 LTS**:
 
 | Knob | Value |
 | --- | --- |
@@ -160,7 +160,9 @@ QUARTO_PYTHON=$PWD/.venv-quarto/bin/python quarto render site
 ## Releases
 
 Versions follow [semantic versioning](https://semver.org/). Git tags `vX.Y.Z`
-are the source of truth. Publish a full release from the tested commit after the site deploys.
+are the source of truth. Use the numerical version alone to identify releases
+in documentation, site captions and release titles. Publish a full release from
+the tested commit after the site deploys.
 
 Unreleased changes go under `## X.Y.Z (unreleased)` at the top of
 [`CHANGELOG.md`](CHANGELOG.md). To cut a release:

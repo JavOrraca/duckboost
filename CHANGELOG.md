@@ -1,6 +1,6 @@
 # Changelog
 
-duckboost uses [semantic versioning](https://semver.org/). Releases are git tags (`v0.0.1`, `v0.0.2`, ...) with matching [GitHub releases](https://github.com/JavOrraca/duckboost/releases). Targets DuckDB **2.0.1 LTS** (“Cinnamon Teal”).
+duckboost uses [semantic versioning](https://semver.org/). Releases are git tags (`v0.0.1`, `v0.0.2`, ...) with matching [GitHub releases](https://github.com/JavOrraca/duckboost/releases). Targets DuckDB **2.0.1 LTS**.
 
 A build from a release tag reports that version, and any other commit reports its short commit hash:
 
@@ -27,7 +27,7 @@ If two methods cover 9 out of 10 deliveries, which asks customers to set aside l
 - With predictions fixed in advance, calibration increased duckboost’s coverage from 258 to 264 deliveries. The grouped median covered 269. Both fell short of the 90% goal. Keep adjustments based on test outcomes out of future predictions.
 - The updated guide expresses the [original tagged example](https://github.com/JavOrraca/duckboost/blob/v0.1.1/site/examples/interval-widths.sql) in minutes. Its original mean widths were 1.5344 and 1.6288 at matched coverage. Both versions run on duckboost 0.1.0 or later with DuckDB 2.0.1 LTS. The API, model format, calibration and scoring are unchanged.
 
-### More examples in the 0.1.1 field guide
+### More examples in 0.1.1
 
 - [Fit your first model](https://javorraca.github.io/duckboost/getting-started.html) in one session. Then [compare predictions with a simple guess](https://javorraca.github.io/duckboost/vignettes/native-trainer.html) on 68 unseen penguins.
 - [Choose between models](https://javorraca.github.io/duckboost/vignettes/datasets.html#binary-with-a-grid-search-sex), [avoid data leakage](https://javorraca.github.io/duckboost/vignettes/split-and-preprocess.html) and [compare two ways to route support tickets](https://javorraca.github.io/duckboost/vignettes/support-tickets-text.html).

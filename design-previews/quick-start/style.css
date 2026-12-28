@@ -38,13 +38,10 @@ h1 span { color: #b85b0e; }
 .primary { display: inline-block; text-decoration: none; background: var(--ink); color: var(--paper); border-radius: 4px; padding: .68rem 1.45rem; }
 .primary:hover { background: #1e514b; }
 .secondary { text-decoration-thickness: 1px; text-underline-offset: .28rem; }
-.edition { border: 1px solid var(--ink); background: #f4daa5; box-shadow: .42rem .42rem 0 var(--ink); transform: rotate(-1.65deg); margin: 0 .4rem .4rem 0; }
-.image-wrap { position: relative; }
-.image-wrap picture, .image-wrap img { display: block; width: 100%; }
-.image-wrap img { height: auto; aspect-ratio: 1.72; object-fit: cover; object-position: right bottom; }
-.print-lettering { position: absolute; top: 6%; left: 5%; color: var(--ink); font-family: Georgia, "Times New Roman", serif; font-size: clamp(1.8rem, 3.15vw, 3.4rem); line-height: .8; letter-spacing: -.065em; }
-.print-lettering i { padding-left: 1em; font-weight: normal; }
-.edition figcaption { display: flex; justify-content: space-between; gap: .5rem; padding: .7rem 5%; border-top: 1px solid var(--ink); background: #ffe3a7; font: .79rem/1.35 var(--mono); }
+.poster { border: 1px solid var(--ink); background: #f4daa5; box-shadow: .42rem .42rem 0 var(--ink); transform: rotate(-1.65deg); margin: 0 .4rem .4rem 0; }
+.poster picture, .poster img { display: block; width: 100%; }
+.poster img { height: auto; aspect-ratio: 1.72; object-fit: cover; object-position: right bottom; }
+.poster figcaption { display: flex; justify-content: space-between; gap: .5rem; padding: .7rem 5%; border-top: 1px solid var(--ink); background: #ffe3a7; font: .79rem/1.35 var(--mono); }
 .install { background: var(--ink); color: var(--paper); }
 .install-row { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 2rem; align-items: center; padding-block: 2.25rem; }
 .install-title { display: flex; align-items: center; gap: 1rem; }
@@ -69,8 +66,7 @@ footer b { font-size: 1.35rem; letter-spacing: -.07em; }
 footer a { font-size: .9rem; }
 @media (min-width: 861px) and (max-width: 1080px) {
   .hero { grid-template-columns: 1fr .95fr; }
-  .image-wrap img { aspect-ratio: 1.2; object-position: 50% 8%; }
-  .print-lettering { top: 5%; font-size: 2.4rem; }
+  .poster img { aspect-ratio: 1.2; object-position: 50% 8%; }
 }
 @media (max-width: 1000px) {
   .guide-list code { display: none; }
@@ -84,7 +80,6 @@ footer a { font-size: .9rem; }
   .hero { grid-template-columns: 1fr; gap: 2.6rem; padding-block: 3rem; }
   h1 { font-size: clamp(4.5rem, 12vw, 6.5rem); }
   .hero-copy > p { max-width: 28em; }
-  .print-lettering { font-size: clamp(1.8rem, 5.8vw, 3.6rem); }
   .install-row { grid-template-columns: 1fr auto; gap: 1rem; padding-block: 1.55rem; }
   .install pre { grid-column: 1 / -1; grid-row: 2; }
   .install button { grid-column: 2; grid-row: 1; }
@@ -101,7 +96,7 @@ footer a { font-size: .9rem; }
   .eyebrow { font-size: .74rem; }
   .hero-copy > p { font-size: 1.08rem; }
   .actions { margin-top: 1.3rem; gap: 1.15rem; }
-  .edition figcaption { font-size: .67rem; }
+  .poster figcaption { font-size: .67rem; }
   .guide-intro h2 { font-size: 2.7rem; }
 }
 @media (prefers-reduced-motion: reduce) {

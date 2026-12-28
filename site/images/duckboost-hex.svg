@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="520" height="600" viewBox="0 0 520 600" role="img" aria-labelledby="title desc">
   <title id="title">duckboost</title>
-  <desc id="desc">A marigold duck on petrol water. The pale wake branches below the duckboost wordmark.</desc>
+  <desc id="desc">A golden duck on teal water. Pale lines form a tree below the duckboost wordmark.</desc>
   <defs>
     <path id="hex" d="M260 4 515 151v298L260 596 5 449V151Z"/>
     <clipPath id="plate"><use href="#hex"/></clipPath>
@@ -11,7 +11,7 @@
       <path d="M-9 192c45 7 84 21 133 23 57 3 93-10 143-13 58-3 98 10 136 9 51-1 80-14 126-6v403H-9Z"/>
       <path d="M9 186c30 1 53 8 71 14-25-4-47-8-71-14Zm395 16c27-7 51-9 76-7-28 1-50 4-76 7Z"/>
     </g>
-    <g id="branching-wake" fill="#f8eacc">
+    <g id="ripples" fill="#f8eacc">
       <!-- The widest trail bends around the lettering before it forks across the lower water. -->
       <path d="M143 248c-37-1-78 5-101 22-23 17-31 37-27 54 4 24 20 39 50 54 29 15 71 22 107 29 52 10 84 22 99 42c8 15 10 27 8 41-3 22-20 38-24 61-3 19 2 39 12 56l16-7c-10-16-16-31-14-48 3-20 19-37 22-58 3-20-1-36-10-51-21-27-48-39-101-52-41-10-80-16-111-29-27-12-42-25-46-44-4-15 3-32 19-46 24-19 57-23 101-24Z"/>
       <path d="M151 394c51 16 80 38 74 62-7 29-66 52-128 77l-12-11c63-22 122-46 130-70 4-20-22-42-64-58Z"/>

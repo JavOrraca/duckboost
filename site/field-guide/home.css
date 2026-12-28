@@ -96,15 +96,7 @@ h1 em { font-weight: 400; }
   object-position: 50% 12%;
   background: #efcc8a;
 }
-figcaption {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: .5rem;
-  margin-top: .65rem;
-}
-figcaption cite { font: italic 1.12rem/1.3 var(--serif); }
+figcaption { margin-top: .65rem; text-align: right; }
 figcaption a { font: .8rem/1.5 var(--mono); color: var(--body); text-decoration: none; }
 figcaption a:hover { text-decoration: underline; }
 .section-heading { display: flex; gap: .7rem; align-items: center; padding: .2rem 0 .8rem; }
