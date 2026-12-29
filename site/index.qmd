@@ -40,7 +40,7 @@ format:
             <img class="print" src="field-guide/assets/portrait-print.webp" alt="A golden duck swims across teal water. The ripples form a decision tree." fetchpriority="high">
           </div>
           <figcaption>
-            <a href="changelog.html">duckboost v0.2.1</a>
+            <a href="changelog.html">duckboost v0.2.2</a>
           </figcaption>
         </figure>
 

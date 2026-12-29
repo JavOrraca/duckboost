@@ -76,7 +76,7 @@ Mean absolute error (MAE) is the average miss in grams. **Lower is better.** Alw
 For contributors or custom builds you need `git`, a C++17 compiler, `cmake`, and `make` (optional: `ninja`):
 
 ```bash
-git clone --branch v0.2.1 --recurse-submodules https://github.com/JavOrraca/duckboost.git
+git clone --branch v0.2.2 --recurse-submodules https://github.com/JavOrraca/duckboost.git
 cd duckboost
 make
 ./build/release/duckdb

@@ -8,7 +8,7 @@ A build from a release tag reports that version, and any other commit reports it
 SELECT extension_version FROM duckdb_extensions() WHERE extension_name = 'duckboost';
 ```
 
-## 0.2.2 (unreleased)
+## 0.2.2 (2026-12-29)
 
 - Split and fold macros reject existing assignment columns, missing proportions and fractional fold counts. Dummy names stay unique when multiple levels produce the same identifier.
 - Training rejects malformed counts, nonfinite options and targets, and inconsistent options within a group. Evaluation checks classification labels and requires one model and metric per aggregate group.

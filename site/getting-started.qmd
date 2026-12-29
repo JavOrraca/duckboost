@@ -16,7 +16,7 @@ SELECT version() AS engine, extension_version
 FROM duckdb_extensions() WHERE extension_name = 'duckboost' AND loaded;
 ```
 
-The first column shows your DuckDB version. The second shows the installed duckboost version. The interval and raw-column guides require duckboost 0.1.0 or later. The [offline agent guide](agents.qmd#read-the-installed-copy-offline) requires 0.2.0 or later. If your platform still serves an older version, you can [build 0.2.1 from source](#build-from-source-optional).
+The first column shows your DuckDB version. The second shows the installed duckboost version. The interval and raw-column guides require duckboost 0.1.0 or later. The [offline agent guide](agents.qmd#read-the-installed-copy-offline) requires 0.2.0 or later. If your platform still serves an older version, you can [build 0.2.2 from source](#build-from-source-optional).
 
 Working with an agent? [Copy a prompt](agents.qmd) or tell it `Read https://javorraca.github.io/duckboost/AGENTS.md`. The plugin includes a copy of the data.
 
@@ -121,7 +121,7 @@ ORDER BY backend;
 """, setup=load_sql)
 ```
 
-The `reference` row is the native trainer you just used. In a community build you can also import models trained by XGBoost, LightGBM or CatBoost. Training with XGBoost or LightGBM inside DuckDB requires a [custom build](https://github.com/JavOrraca/duckboost/blob/v0.2.1/PACKAGING.md#native-trainer-flags).
+The `reference` row is the native trainer you just used. In a community build you can also import models trained by XGBoost, LightGBM or CatBoost. Training with XGBoost or LightGBM inside DuckDB requires a [custom build](https://github.com/JavOrraca/duckboost/blob/v0.2.2/PACKAGING.md#native-trainer-flags).
 :::
 
 ## Build from source (optional)
@@ -139,7 +139,7 @@ On macOS, Xcode Command Line Tools plus Homebrew `cmake` is enough. On Ubuntu/De
 ### Clone and build
 
 ```bash
-git clone --branch v0.2.1 --recurse-submodules https://github.com/JavOrraca/duckboost.git
+git clone --branch v0.2.2 --recurse-submodules https://github.com/JavOrraca/duckboost.git
 cd duckboost
 make
 ```
