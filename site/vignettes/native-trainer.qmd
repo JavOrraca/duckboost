@@ -111,6 +111,6 @@ With `'growth_policy':'oblivious'`, all nodes at a depth share a split rule. Tes
 ### Next
 
 - [Save the species dictionary with the model](split-and-preprocess.qmd#named-column-model) to score string columns directly.
-- [Fit a separate model per species](grouped-models.qmd) when each group has enough data.
+- [Compare one model with three](grouped-models.qmd#compare-models) using the same training and validation birds for both approaches.
 - [Check the exported predictions](train-predict-export.qmd) in a second session.
 - [Look up training options](../reference.qmd#duckboost_train) or [follow the complete workflow](workflow.qmd).

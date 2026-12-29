@@ -105,11 +105,13 @@ mistake. Accuracy alone can hide missed rare cases.
   data. Avoid sending rows, paths, model contents or secrets to outside services.
   Use a scratch connection or temporary tables. Confirm destinations before
   saving files or changing persistent tables.
-- Start with `SHOW TABLES;`, `DESCRIBE SELECT * FROM read_csv('orders.csv');`
+- Start with `SHOW TABLES;`, `DESCRIBE SELECT * FROM read_csv('orders.csv', hive_partitioning=false);`
   or `DESCRIBE SELECT * FROM read_parquet('orders.parquet');`. Inspect types,
   missing counts, duplicates, ranges and class counts with aggregate SQL.
   Double-quote identifiers and single-quote strings. Verify inferred dates and
-  decimal units. Count invalid casts and excluded labels.
+  decimal units. Count invalid casts, nonfinite numbers and excluded labels.
+  For one CSV, select `*` into a view before choosing fields. Disable Hive
+  partitioning so folder names cannot replace values from the file.
 - For spreadsheets, confirm sheet, header, units and missing markers. Work on
   a copy. Count blanks before turning whitespace-only strings into NULL.
   Check whether zero is a real value. Show a before/after sample. Unpivot
@@ -142,7 +144,7 @@ advance. For tuning, reserve validation data **before** comparing models.
 ```sql
 CREATE TEMP TABLE birds AS
 SELECT species, bill_length_mm, bill_depth_mm, flipper_length_mm, body_mass_g
-FROM read_csv('data/penguins.csv', nullstr = 'NA')
+FROM read_csv('data/penguins.csv', nullstr = 'NA', hive_partitioning = false)
 WHERE body_mass_g IS NOT NULL;
 
 CREATE TEMP TABLE samples AS
@@ -214,8 +216,11 @@ FROM scored;
   counts and UTF-8 scoring SQL bytes for each fit. Explain smaller errors and
   file sizes. Change only tree count, maximum depth and learning rate. A
   larger search can do worse. See the [tuning guide](https://javorraca.github.io/duckboost/vignettes/tuning.html).
+  With the plugin helpers, save the chosen validation report privately and
+  use `--pilot-report` to check the data and settings before final export.
 - **Split** independent rows with `duckboost_initial_validation_split` or
   `duckboost_vfold`. Preserve time or group boundaries for dependent rows.
+  Remove old `split` or `fold` assignments before creating fresh ones.
   For early stopping pass `split = 'validation'` as the BOOLEAN argument to
   `duckboost_train`, set `'early_stopping_rounds':'5'` and include only train
   and validation rows. Reserve test rows for the final comparison.
@@ -231,6 +236,8 @@ FROM scored;
   `duckboost_evaluate_agg` for dataset metrics (e.g. `logloss` or `roc_auc_ovr`)
   and `duckboost_importance` for split statistics. Importance does not establish
   causality. For raw models, compute metrics directly from raw predictions.
+  Keep one model and metric per aggregate group. For pooled errors across
+  fits, predict each row with its own model before averaging the errors.
   `duckboost_fit` and `duckboost_score` wrap positional training and scoring
   as table macros. Quote the table name and pass column expressions.
 - **Export** via `duckboost_to_sql(model, 'incoming', ['bill_length_mm','bill_depth_mm','flipper_length_mm'], MAP {'keep_columns':'id'})`

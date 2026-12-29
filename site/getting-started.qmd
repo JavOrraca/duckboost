@@ -161,7 +161,7 @@ If you have Ninja, you can use `GEN=ninja make`. `make test` runs the SQL tests 
 ### Open the shell
 
 ```bash
-./build/release/duckdb -unsigned
+./build/release/duckdb
 ```
 
 ```sql

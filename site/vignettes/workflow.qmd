@@ -38,7 +38,7 @@ For another batch, replace the view and run the same file again. Supply a unique
 
 ```text
 CREATE OR REPLACE TEMP VIEW incoming AS
-FROM read_csv('new_birds.csv', header=true, all_varchar=true);
+FROM read_csv('new_birds.csv', header=true, all_varchar=true, hive_partitioning=false);
 .read mass.sql
 ```
 
@@ -46,13 +46,13 @@ FROM read_csv('new_birds.csv', header=true, all_varchar=true);
 
 Ask the [plugin](../plugin.qmd) to “Save the selected model and all its scoring steps as one SQL file. Check the predictions in another DuckDB session.” Or run the command below with Python 3.10+ from the extracted plugin’s `plugins/duckboost` folder. Fitting requires the DuckDB 2.0.1 CLI and duckboost.
 
-We chose 30 trees at depth 2 and a learning rate of 0.1 in the [tuning walkthrough](tuning.qmd). Keep the file order unchanged. The helper refits on training and validation birds together, checks the final test birds once, and writes a **new** file. Choose a fresh filename if you already downloaded the example.
+We chose 30 trees at depth 2 and a learning rate of 0.1 in the [tuning walkthrough](tuning.qmd). Save that Balanced run as `pilot.json`. The optional `--pilot-report` check stops before fitting if the CSV, column names, preparation, split counts, versions or selected settings differ from the validation run. The helper refits on training and validation birds together, checks the final test birds once, and writes a **new** file. Choose a fresh filename if you already downloaded the example.
 
 ```sh
 python3 skills/duckboost-export/scripts/workflow.py data/penguins.csv \
   --target body_mass_g --numeric bill_length_mm bill_depth_mm flipper_length_mm \
   --categorical island sex --n-estimators 30 --max-depth 2 --learning-rate 0.1 \
-  --output my-mass.sql
+  --pilot-report pilot.json --output my-mass.sql
 ```
 
 ```{python}
@@ -79,6 +79,6 @@ The helper runs a second DuckDB process for verification. To use a separate stoc
 
 ## Know what travels with the file
 
-The helper expects a clean table with one independent observation per row. It trims whitespace and treats blanks and `NA` as missing. It handles numeric conversion, missing measurements and categorical inputs. Confirm those rules match your data. If you joined sheets, converted units or reshaped monthly columns, include those steps in an input view or add them to the saved query and verify it again.
+Read one file with physical column headers. Turning off Hive partitioning prevents a directory such as `island=Dream` from overriding values in the file. The helper expects one independent observation per row. It trims whitespace and treats blanks and `NA` as missing. It handles numeric conversion, missing measurements and categorical inputs. Confirm those rules match your data. If you joined sheets, converted units or reshaped monthly columns, include those steps in an input view or add them to the saved query and verify it again.
 
 The file can contain learned categories and thresholds. Review it before sharing. Keep the training recipe and data version separately if you need to refit. For an existing model, see [export and compare by ID](train-predict-export.qmd).

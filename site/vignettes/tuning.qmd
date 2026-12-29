@@ -58,13 +58,15 @@ The slider compares the same 18 measured fits. A margin of zero picks the lowest
 
 ## Try it on your own data
 
-The plugin can guide you through this in conversation. If you prefer the command line, extract the [plugin ZIP](https://github.com/JavOrraca/duckboost-plugin/releases/download/v0.2.1/duckboost-plugin-0.2.1.zip) and run this from its `plugins/duckboost` folder. Use Python 3.10+ and the [DuckDB 2.0.1 CLI with duckboost](../getting-started.qmd). Change `preview` to the plan you choose.
+The plugin can guide you through this in conversation. If you prefer the command line, extract the [plugin ZIP](../downloads/duckboost-plugin-0.2.2.zip) and run this from its `plugins/duckboost` folder. Use Python 3.10+ and the [DuckDB 2.0.1 CLI with duckboost](../getting-started.qmd). Change `preview` to the plan you choose.
 
 ```sh
 python3 skills/duckboost-tune/scripts/tune.py data/penguins.csv \
   --target body_mass_g --numeric bill_length_mm bill_depth_mm flipper_length_mm \
   --categorical island sex --plan preview
 ```
+
+To follow the [scoring example](workflow.qmd), rerun the command with `--plan balanced > pilot.json` in place of `--plan preview`. Use a fresh filename. The report includes the CSV fingerprint, column names, cleaning rules, split counts and settings for each fit. Keep it private. If your incoming ID has a different name, use the same `--id` in tuning and export.
 
 For a yes/no question, define what “yes” means. This command estimates the probability of a Gentoo. **Brier score** measures the average squared gap between each probability and the actual 0 or 1 outcome. Lower is better. Check missed Gentoos and false alarms too. Choose the decision threshold on validation data.
 

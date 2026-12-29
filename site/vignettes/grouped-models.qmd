@@ -14,8 +14,8 @@ Use the 342 [Palmer penguins](datasets.qmd) with a measured mass. `strata := spe
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-from _helpers.example_data import BIRDS, TWO_WAY
+from _helpers.duckrun import parse_json_sets, run_sql, show
+from _helpers.example_data import BIRDS, TWO_WAY, THREE_WAY
 
 setup = BIRDS + TWO_WAY
 show(setup + """
@@ -24,6 +24,8 @@ SELECT species, countif(split = 'train') AS training_birds,
 FROM samples GROUP BY species ORDER BY species;
 """)
 ```
+
+If you're deciding between one model and three, [skip to the validation comparison](#compare-models) now, before looking at test errors.
 
 ## Save the model beside its group key
 
@@ -72,4 +74,52 @@ FROM scored GROUP BY species ORDER BY species;
 
 Mean absolute error (MAE) tells us how many grams we missed by on average. Lower is better. Each species model beat its own median on this split. Only 14 Chinstrap birds were held out, so a few difficult cases could change that comparison.
 
-This answers whether measurements help within each species. To decide whether separate models are worth keeping, compare them with [a single model that uses species](native-trainer.qmd) on the same validation birds. A new species will have no matching model. Decide how to handle that case before scoring new data.
+## Is one model enough? {#compare-models}
+
+Start from `birds` in the first step. **Refit both approaches** on the same 206 training birds. All 67 validation birds helped fit the species models above, so reusing those models would make their errors look too small. Reserve the other 69 birds for testing after you choose an approach.
+
+Use 30 trees for each fit. The pooled model gets species as its fourth feature, marked as categorical using zero-based index 3. Predict each bird with its matching model before averaging errors so every bird counts equally.
+
+```{python}
+#| echo: false
+#| output: asis
+comparison = THREE_WAY.replace("TABLE samples", "TABLE comparison") + """
+CREATE TEMP VIEW comparison_inputs AS
+SELECT *, [bill_length_mm, bill_depth_mm, flipper_length_mm] AS x,
+       duckboost_integer(species, ['Adelie','Chinstrap','Gentoo']) AS species_id
+FROM comparison;
+
+SET VARIABLE opts = MAP {
+  'n_estimators':'30', 'max_depth':'3', 'learning_rate':'0.1', 'seed':'42'
+};
+WITH training AS (
+  FROM comparison_inputs WHERE split = 'train'
+), by_species AS (
+  SELECT species, duckboost_train(body_mass_g, x, getvariable('opts')) AS grouped_fit
+  FROM training GROUP BY species
+), pooled AS (
+  SELECT duckboost_train(body_mass_g, list_append(x, species_id),
+           map_concat(getvariable('opts'), MAP {'categorical_features':'3'})
+         ) AS pooled_fit
+  FROM training
+), scored AS (
+  SELECT body_mass_g, duckboost_predict(grouped_fit, x) AS grouped_g,
+         duckboost_predict(pooled_fit, list_append(x, species_id)) AS pooled_g
+  FROM comparison_inputs LEFT JOIN by_species USING (species) CROSS JOIN pooled
+  WHERE split = 'validation'
+)
+SELECT count(*) AS birds, count(grouped_g) AS grouped, count(pooled_g) AS pooled,
+       round(avg(abs(body_mass_g - grouped_g)), 1) AS grouped_mae_g,
+       round(avg(abs(body_mass_g - pooled_g)), 1) AS pooled_mae_g
+FROM scored;
+"""
+show(comparison, setup=BIRDS)
+scores, sizes = parse_json_sets(run_sql(BIRDS + comparison + """
+SELECT split, count(*) AS n FROM comparison GROUP BY split;
+""", json_output=True))
+assert {r["split"]: r["n"] for r in sizes} == {"train": 206, "validation": 67, "test": 69}
+assert scores[0]["birds"] == scores[0]["grouped"] == scores[0]["pooled"] == 67
+assert (scores[0]["grouped_mae_g"], scores[0]["pooled_mae_g"]) == (239.8, 266.2)
+```
+
+On this split the three models missed by **239.8 g** on average, compared with **266.2 g** for one model. That saves about 26 g per bird, at the cost of maintaining three models. Decide how to handle a new species with no matching model. For a separate example of choosing the tree count, see [early stopping](native-trainer.qmd).

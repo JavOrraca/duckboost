@@ -10,7 +10,7 @@ format:
 
 Ask an agent to estimate a penguin’s weight, show how many grams it missed by and save a query for the next batch. All six skills use one bundled file of 344 Palmer penguins. You can try them without sharing any of your own data.
 
-The [duckboost-plugin repository](https://github.com/JavOrraca/duckboost-plugin) is the source of truth for the skills, installation commands and releases. The downloads here use [v0.2.1](https://github.com/JavOrraca/duckboost-plugin/releases/tag/v0.2.1).
+The [duckboost-plugin repository](https://github.com/JavOrraca/duckboost-plugin) is the source of truth for the skills, installation commands and releases. This page includes the [0.2.2 marketplace and app downloads](#source). Installing directly from GitHub follows the repository’s current version.
 
 ## Install in your app {#install}
 
@@ -21,19 +21,19 @@ The [duckboost-plugin repository](https://github.com/JavOrraca/duckboost-plugin)
 If your workspace has **Skills**, upload one ZIP per skill. Start with **Setup** to check your DuckDB connection.
 
 ::: {.skill-downloads}
-[Setup](downloads/duckboost-setup-0.2.1.zip){download=""}
-[Prepare](downloads/duckboost-prepare-0.2.1.zip){download=""}
-[Regression](downloads/duckboost-regression-0.2.1.zip){download=""}
-[Classification](downloads/duckboost-classification-0.2.1.zip){download=""}
-[Tune](downloads/duckboost-tune-0.2.1.zip){download=""}
-[SQL export](downloads/duckboost-export-0.2.1.zip){download=""}
+[Setup](downloads/duckboost-setup-0.2.2.zip){download=""}
+[Prepare](downloads/duckboost-prepare-0.2.2.zip){download=""}
+[Regression](downloads/duckboost-regression-0.2.2.zip){download=""}
+[Classification](downloads/duckboost-classification-0.2.2.zip){download=""}
+[Tune](downloads/duckboost-tune-0.2.2.zip){download=""}
+[SQL export](downloads/duckboost-export-0.2.2.zip){download=""}
 :::
 
 1. Download the skill you want above. Keep the ZIP intact.
 2. In ChatGPT, open your profile menu and select **Skills** → **New Skill** → **Upload from your computer**.
 3. Select the ZIP and review the instructions. Repeat for any other skills, then start a new chat.
 
-If Skills is unavailable, attach the [Markdown guide](AGENTS.md){download="AGENTS.md"} to a chat and ask ChatGPT to follow it. See [OpenAI’s skill upload instructions](https://github.com/openai/openai-cookbook/blob/main/examples/chatgpt/chatgpt_prompt_guide/chatgpt_prompt_guide.md#L8-L24).
+If Skills is unavailable, attach the [Markdown guide](AGENTS.md){download="AGENTS.md"} to a chat and ask ChatGPT to follow it. See [OpenAI’s skill upload instructions](https://github.com/openai/openai-cookbook/blob/main/examples/chatgpt/chatgpt_prompt_guide/README.md#L8-L24).
 
 ### Claude Cowork
 
@@ -45,7 +45,7 @@ If Skills is unavailable, attach the [Markdown guide](AGENTS.md){download="AGENT
 https://github.com/JavOrraca/duckboost-plugin
 ```
 
-**Prefer a file?** [Download the Cowork plugin ZIP](downloads/duckboost-cowork-0.2.1.zip){download=""} with all six skills. In versions with **Customize** → **Browse plugins**, choose the custom plugin upload option and select this ZIP. Your workspace must allow custom plugins. See [Anthropic’s Cowork instructions](https://github.com/anthropics/financial-services#cowork).
+**Prefer a file?** [Download the Cowork plugin ZIP](downloads/duckboost-cowork-0.2.2.zip){download=""} with all six skills. In versions with **Customize** → **Browse plugins**, choose the custom plugin upload option and select this ZIP. Your workspace must allow custom plugins. See [Anthropic’s Cowork instructions](https://github.com/anthropics/financial-services#cowork).
 
 ### Claude Code
 
@@ -90,22 +90,22 @@ Next, ask “Save one query for the next batch and check it against the fitted m
 Try a prompt below or follow a skill’s link to read its instructions on GitHub.
 
 ::: {.skill-prompts}
-[Setup](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-setup/SKILL.md)
+[Setup](https://github.com/JavOrraca/duckboost-plugin/blob/main/plugins/duckboost/skills/duckboost-setup/SKILL.md)
 :   Can I train a model in this DuckDB session? Check before installing anything.
 
-[Prepare](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-prepare/SKILL.md)
+[Prepare](https://github.com/JavOrraca/duckboost-plugin/blob/main/plugins/duckboost/skills/duckboost-prepare/SKILL.md)
 :   Which birds have missing measurements? Show me how you’d clean the data.
 
-[Regression](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-regression/SKILL.md)
+[Regression](https://github.com/JavOrraca/duckboost-plugin/blob/main/plugins/duckboost/skills/duckboost-regression/SKILL.md)
 :   Estimate each bird’s weight. How far off are we in grams?
 
-[Classification](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-classification/SKILL.md)
+[Classification](https://github.com/JavOrraca/duckboost-plugin/blob/main/plugins/duckboost/skills/duckboost-classification/SKILL.md)
 :   Identify Gentoos. How many do we miss at a 50% cutoff?
 
-[Tune](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-tune/SKILL.md)
+[Tune](https://github.com/JavOrraca/duckboost-plugin/blob/main/plugins/duckboost/skills/duckboost-tune/SKILL.md)
 :   Would more trees help? Compare the error and SQL file size.
 
-[SQL export](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-export/SKILL.md)
+[SQL export](https://github.com/JavOrraca/duckboost-plugin/blob/main/plugins/duckboost/skills/duckboost-export/SKILL.md)
 :   Save one SQL file for new birds. Check that its predictions match the model’s.
 :::
 
@@ -121,4 +121,4 @@ For forecasts, reserve later months for testing so the model only learns from th
 
 Find the latest instructions in the [plugin README](https://github.com/JavOrraca/duckboost-plugin#readme) and compare versions on [GitHub Releases](https://github.com/JavOrraca/duckboost-plugin/releases). If you installed a ZIP manually, repeat the upload with the new version when you upgrade.
 
-For a local **Claude Code or Codex marketplace**, download the full [v0.2.1 ZIP](https://github.com/JavOrraca/duckboost-plugin/releases/download/v0.2.1/duckboost-plugin-0.2.1.zip) or [tarball](https://github.com/JavOrraca/duckboost-plugin/releases/download/v0.2.1/duckboost-plugin-0.2.1.tar.gz). Extract it with hidden folders intact. In the marketplace command, replace `JavOrraca/duckboost-plugin` with the absolute path to the extracted folder. Use the app-specific [uploads above](#install) for ChatGPT and Cowork.
+For a local **Claude Code or Codex marketplace**, download the full [v0.2.2 ZIP](downloads/duckboost-plugin-0.2.2.zip) or [tarball](downloads/duckboost-plugin-0.2.2.tar.gz). Extract it with hidden folders intact. In the marketplace command, replace `JavOrraca/duckboost-plugin` with the absolute path to the extracted folder. Use the app-specific [uploads above](#install) for ChatGPT and Cowork.

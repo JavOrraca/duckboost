@@ -79,7 +79,7 @@ For contributors or custom builds you need `git`, a C++17 compiler, `cmake`, and
 git clone --branch v0.2.1 --recurse-submodules https://github.com/JavOrraca/duckboost.git
 cd duckboost
 make
-./build/release/duckdb -unsigned
+./build/release/duckdb
 ```
 
 ```sql
@@ -122,7 +122,7 @@ Only the generated scoring query runs in plain DuckDB. Keep long output in a var
 | `lightgbm` | Optional (`DUCKBOOST_WITH_LIGHTGBM`) | `booster_.save_model()` text | Yes |
 | `catboost` | No (import only) | `save_model(..., format='json')` float trees | Yes |
 
-Lead with `backend='native'` for dependency-free training. Opt into vendor C API linking with `DUCKBOOST_WITH_*` when you want XGBoost / LightGBM inside the same process; prefer `duckboost_import()` when you already train outside DuckDB. [Use cases and choosing a trainer](https://javorraca.github.io/duckboost/use-cases.html) and the [native trainer vignette](https://javorraca.github.io/duckboost/vignettes/native-trainer.html) compare the paths and publish small holdout benchmarks.
+Lead with `backend='native'` for dependency-free training. Opt into vendor C API linking with `DUCKBOOST_WITH_*` when you want XGBoost / LightGBM inside the same process; prefer `duckboost_import()` when you already train outside DuckDB. [Choose a trainer](https://javorraca.github.io/duckboost/use-cases.html), [fit a native model](https://javorraca.github.io/duckboost/vignettes/native-trainer.html), [export scoring SQL](https://javorraca.github.io/duckboost/vignettes/train-predict-export.html) or [compare benchmarks](https://javorraca.github.io/duckboost/benchmarks.html).
 
 ### Dump import notes
 
