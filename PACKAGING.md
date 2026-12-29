@@ -154,6 +154,11 @@ When updating them, set `VERSION` and the release ZIP's SHA-256 in
 update the version and links in `site/plugin.qmd`, and commit the matching
 `site/downloads/` files. Use `--check` to compare them with the release or
 `--archive PATH` to use a local copy. Edit skills in the plugin repository.
+Each upload includes the CSV and attribution. The standalone tuning ZIP
+also needs the export helper. Rendering the tuning and workflow guides
+runs these packaged scripts against the local build and checks the
+training data against the CSV in this checkout. Review any changed helper
+scripts before packaging and rendering.
 
 `.github/workflows/publish-docs.yml` builds DuckDB with duckboost, renders
 `site/` from scratch with Quarto, and deploys to Pages on pushes to `main`.
@@ -181,9 +186,9 @@ Unreleased changes go under `## X.Y.Z (unreleased)` at the top of
 
    ```bash
    git switch main && git pull
-   git tag -a v0.2.0 "$release_commit" -m "duckboost 0.2.0"
-   git push origin v0.2.0
-   gh release create v0.2.0 --title "duckboost 0.2.0" --verify-tag --latest --notes-file "$release_notes_file"
+   git tag -a v0.2.1 "$release_commit" -m "duckboost 0.2.1"
+   git push origin v0.2.1
+   gh release create v0.2.1 --title "duckboost 0.2.1" --verify-tag --latest --notes-file "$release_notes_file"
    ```
 
 3. Confirm:

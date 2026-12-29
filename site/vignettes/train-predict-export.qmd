@@ -1,80 +1,100 @@
 ---
-title: "Train, predict, and export SQL"
-description: "Measure error on ten held-out rows, then check that a plain DuckDB query reproduces every prediction by ID in a fresh session."
+title: "Train, predict and export SQL"
+description: "Estimate penguin mass from three measurements. Run the exported query in a second DuckDB session and compare every prediction by ID."
 ---
 
-You can train a model where duckboost is installed and send a single SQL query to someone who uses DuckDB. Two checks matter. How close are the predictions to the actual values? Does the exported query give your colleague the same predictions?
+A colleague wants to estimate penguin mass in DuckDB without installing duckboost. Can you send one SQL query? First check how close the model gets to recorded masses. Then check whether ordinary SQL gives your colleague the same predictions.
 
-## Train on 20 rows and test on 10 {#train-predict-evaluate}
+## Train on earlier years and test on later birds {#train-predict-evaluate}
 
-Start a fresh DuckDB session after [installing duckboost](../getting-started.qmd). Generate 30 observations and set aside every third row, starting with ID 1. The filter on the training query keeps all ten test rows out of both the model and the baseline.
+[Install duckboost](../getting-started.qmd) and start a fresh session. The [Palmer penguins CSV](datasets.qmd) contains observations from 2007 through 2009. Use 2007 and 2008 for training. Reserve all measured birds from 2009 for testing.
+
+`WITH ORDINALITY` gives each bird its row number in this particular file. Keep the file unchanged for this exercise. On real data use a permanent unique ID. For offline use, replace the URL in **both sessions** with `'data/penguins.csv'` from the repository root.
 
 ```{python}
 #| echo: false
 #| output: asis
 from _helpers.duckrun import show, show_export_roundtrip
+from _helpers.example_data import PENGUINS_FROM_URL
 
-features = "id, ((7 * id) % 30)::DOUBLE AS x1, ((3 * id) % 5)::DOUBLE AS x2"
-setup_sql = f"""
+load = f"""
 LOAD duckboost;
-
-CREATE TEMP TABLE observations AS
-SELECT {features},
-       1.5 * x1 - 0.25 * x2 AS y
-FROM range(30) AS t(id);
+CREATE TEMP TABLE birds AS
+SELECT ordinality AS id, year, body_mass_g,
+       bill_length_mm, bill_depth_mm, flipper_length_mm
+{PENGUINS_FROM_URL} WITH ORDINALITY
+WHERE flipper_length_mm IS NOT NULL;
 
 CREATE TEMP TABLE score AS
-SELECT * FROM observations WHERE id % 3 = 1;
-""" + """
-CREATE TEMP TABLE models AS
-SELECT avg(y) AS training_mean,
-       duckboost_train(y, [x1, x2], MAP {
-           'n_estimators': '6',
-           'max_depth': '2',
-           'learning_rate': '0.3',
-           'feature_names': 'x1,x2'
-       }) AS model
-FROM observations WHERE id % 3 <> 1;
+FROM birds WHERE year = 2009;
 """
-show(setup_sql + """
-SELECT count(*) AS held_out,
-       round(sqrt(avg((y - training_mean)^2)), 3) AS baseline_rmse,
-       round(duckboost_evaluate_agg(
-           model, y, [x1, x2], MAP {'metric': 'rmse'}
-       ), 3) AS model_rmse
-FROM score, models;
+show(load + """
+SELECT year, count(*) AS birds FROM birds GROUP BY year ORDER BY year;
 """)
 ```
 
-The baseline predicts the training mean for every row. On these ten rows, the trees reduce root mean squared error (RMSE) from **13.017 to 2.391**. RMSE is in the same units as `y` and gives larger errors more weight.
+### Compare the model with a simple guess
+
+Set the training options in advance. The baseline guesses the median mass of the 223 training birds. Both predictions are checked against the same 119 later birds.
+
+```{python}
+#| echo: false
+#| output: asis
+fit = """
+CREATE TEMP TABLE fit AS
+SELECT median(body_mass_g) AS guess,
+       duckboost_train(
+         body_mass_g, [bill_length_mm, bill_depth_mm, flipper_length_mm],
+         MAP {'n_estimators':'30', 'max_depth':'3', 'learning_rate':'0.1', 'seed':'42'}
+       ) AS model
+FROM birds WHERE year < 2009;
+"""
+show(fit + """
+SELECT count(*) AS test_birds,
+       round(avg(abs(body_mass_g - guess)), 1) AS baseline_mae_g,
+       round(duckboost_evaluate_agg(
+         model, body_mass_g, [bill_length_mm, bill_depth_mm, flipper_length_mm],
+         MAP {'metric':'mae'}
+       ), 1) AS model_mae_g
+FROM score CROSS JOIN fit;
+""", setup=load)
+```
+
+Mean absolute error (MAE) is the average size of a miss in grams. Lower is better. On the 2009 birds, using measurements reduced the average miss from **698 g to 270 g**. This year-based test answers a different question from a [random split](datasets.qmd#regression-body-mass), so the errors can differ.
 
 ## Export the trees and check each prediction {#export-then-score-without-calling-the-extension}
 
-In the same session, run `duckboost_predict` to get the individual predictions. Then call `duckboost_to_sql` to generate a `SELECT` for a table named `score`. List the features in training order. The `keep_columns` option carries the ID into the result so you can compare rows even when they arrive in a different order.
+In the same session, run `duckboost_predict` to get the individual predictions. Then call `duckboost_to_sql` with the table name and feature columns **in training order**. Use `keep_columns` to carry the ID into the result.
+
+The export returns text. Fetch the complete value with a client or use the expanded example below. The DuckDB CLI can shorten long values when displaying tables.
 
 ```{python}
 #| echo: false
 #| output: asis
 show_export_roundtrip(
-    setup_sql=setup_sql,
+    setup_sql=load + fit,
     native_sql="""
-SELECT id, y, duckboost_predict(model, [x1, x2]) AS pred
-FROM score, models ORDER BY id;
+SELECT id, body_mass_g AS y,
+       duckboost_predict(model, [bill_length_mm, bill_depth_mm, flipper_length_mm]) AS pred
+FROM score CROSS JOIN fit ORDER BY id;
 """,
     export_sql="""
-SELECT duckboost_to_sql(model, 'score', ['x1', 'x2'], MAP {
-    'keep_columns': 'id',
-    'prediction_alias': 'pred'
-}) AS exported_sql
-FROM models;
+SELECT duckboost_to_sql(
+  model, 'score', ['bill_length_mm', 'bill_depth_mm', 'flipper_length_mm'],
+  MAP {'keep_columns':'id', 'prediction_alias':'pred'}
+) AS exported_sql
+FROM fit;
 """,
     score_ddl=f"""
 CREATE TEMP TABLE score AS
-SELECT {features}
-FROM range(30) AS t(id)
-WHERE id % 3 = 1 ORDER BY id DESC;
+SELECT ordinality AS id, bill_length_mm, bill_depth_mm, flipper_length_mm
+{PENGUINS_FROM_URL} WITH ORDINALITY
+WHERE year = 2009 AND flipper_length_mm IS NOT NULL
+ORDER BY id DESC;
 """,
 )
 ```
 
-The difference between the **actual** value and either prediction measures model error. The difference **between predictions** checks the export. For your own data, send just the generated `SELECT` and tell the recipient which table and columns it expects. They can score new rows without `y`, the saved model, or a duckboost installation.
+**Actual** is the recorded mass in grams. The other two columns show what the model predicted. Matching predictions tell you the export worked. Only a comparison with recorded masses tells you how useful the predictions are.
+
+For new birds, supply `score` with the ID and three measurements in millimetres. The generated query needs neither the recorded mass nor the original model file. If you also need to carry a dictionary of species names, [export a named-column model](split-and-preprocess.qmd#named-column-model).

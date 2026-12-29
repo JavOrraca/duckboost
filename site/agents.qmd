@@ -1,6 +1,6 @@
 ---
 title: "Ask an agent to try duckboost"
-description: "Copy one prompt to try regression and classification in DuckDB. Compare delivery estimates with a simple guess and count missed late trips."
+description: "Copy one prompt to try regression and classification in DuckDB. Estimate the mass of a penguin and identify Gentoos."
 format:
   html:
     code-overflow: wrap
@@ -11,65 +11,54 @@ format:
         </style>
 ---
 
-Give an agent that can run DuckDB this prompt. It uses 500 simulated trips, so you can try it before sharing any files. The [guide](https://javorraca.github.io/duckboost/AGENTS.md) works with duckboost 0.1.1 on DuckDB 2.0.1 LTS.
+Give this prompt to an agent that can run DuckDB. It uses the [Palmer penguins CSV](https://raw.githubusercontent.com/JavOrraca/duckboost/main/data/penguins.csv) included in both repositories. You can also attach the file. The [online guide](https://javorraca.github.io/duckboost/AGENTS.md) works with duckboost 0.1.1 or later on DuckDB 2.0.1 LTS.
 
 ```markdown
 Read https://javorraca.github.io/duckboost/AGENTS.md
-Check my DuckDB setup, then try the delivery examples.
-How far off are the time estimates? How many late trips did we miss?
+Check my DuckDB setup, then try the two penguin examples.
+How far off are the weight estimates? How many Gentoos did we miss?
 ```
 
-If you need the extension, ask the agent to install duckboost from DuckDB’s community repository or follow [Install and load](getting-started.qmd#install-and-load). The guide itself is plain text. It gives the agent instructions without granting it access to your terminal or files.
+If you need the extension, ask the agent to install duckboost from DuckDB’s community repository or follow [Install and load](getting-started.qmd#install-and-load). Reading a guide gives an agent instructions. It grants no access to your files or terminal.
 
 ## What a useful answer looks like
 
-The agent should set aside **100 trips** before training. The model gets distance and planned stops. It only learns the actual delivery times for the other 400 trips.
+The agent should set aside **69 birds** before training. Both models use three measurements in millimetres. They get the length and depth of the bill and the length of the flipper.
 
 ```{python}
 #| echo: false
 #| output: asis
 from _helpers.agent_guide import example_results
 
-duration, late = example_results()
-on_time = late["test_trips"] - int(late["actual_late"])
+mass, species = example_results()
+others = species["test_birds"] - int(species["gentoos"])
 print(f"""
-**How long will the trip take?** A simple guess uses the middle delivery time among
-the training trips every time. Its average miss was **{duration['baseline_mae']:.2f} minutes**.
-Using distance and stops cut that to **{duration['model_mae']:.2f} minutes** on the same test trips.
-Predicting a number is called *regression*.
+**How heavy is this penguin?** Always guessing the middle training weight gave an
+average miss of **{mass['baseline_mae_g']:.1f} g**. Using the three measurements
+reduced that to **{mass['model_mae_g']:.1f} g**. Predicting a number is called *regression*.
 
-**Will it take more than 45 minutes?** A second model estimates the chance of
-a late delivery. Flagging trips at a 50% chance or higher missed **{late['missed']} of {late['actual_late']} late trips**
-and flagged **{late['false_alarms']} of {on_time} on-time trips**. Predicting which of two outcomes
-will happen is called *binary classification*.
+**Is it a Gentoo?** We call a bird a Gentoo at a probability of 50% or higher.
+The model missed **{species['missed']} of {species['gentoos']} Gentoos**
+and incorrectly flagged **{species['false_alarms']} of {others} other birds**.
+Choosing between two outcomes is called *binary classification*.
 """)
 ```
 
-These results describe the simulation. If a missed delivery costs more than a false alarm, ask the agent to compare lower alert thresholds on a separate validation set. Keep the final test trips out of that choice.
+These results describe one small test group. Even a perfect count here cannot guarantee the next bird will be classified correctly.
 
-## Try your own question
+## Go further with the plugin
 
-Start with what you know when you need the answer. Adapt either prompt after the agent reads the guide.
-
-### Estimate a number
+Try this in a fresh analysis. The plugin uses its own fixed split so the preview, search and final export all agree about which birds to keep for testing.
 
 ```markdown
-I want to estimate repair costs when a job is booked.
-Inspect the columns in repairs.csv locally. Which ones would we know
-at booking? Compare the model with a simple guess on later jobs.
-Explain the typical error in dollars and show me the SQL.
+Start with the bundled penguins. Inspect blanks and missing weights.
+Predict body mass using bill and flipper measurements, island and sex.
+Before testing, show a small preview of the error in grams, number
+of trees and SQL size. Explain what I would gain by tuning and wait
+for me to choose. Save one query that can score the next batch.
 ```
 
-### Predict a category
-
-```markdown
-Can we route new tickets to billing, delivery or returns?
-Use the subject and other fields known when the ticket arrives.
-Keep each customer in one split. Compare with always choosing
-the busiest queue. Which kinds of tickets get mixed up most?
-```
-
-A good answer explains which rows were left out, whether the model beat the simple guess, and where the predictions are unreliable. For free text, [the support ticket example](vignettes/support-tickets-text.qmd) shows how to turn words into numeric inputs.
+For your own file, say what each row represents, which answer you want and what you will know when making the prediction. Ask the agent to show any changes it proposes to your data. See [tuning](vignettes/tuning.qmd) and [the saved workflow](vignettes/workflow.qmd).
 
 ## Keep the guide handy
 
@@ -79,7 +68,7 @@ A good answer explains which rows were left out, whether the model beat the simp
 
 ### Read the installed copy offline
 
-**duckboost 0.2.0** includes the guide. To check your installation, run this after loading duckboost.
+**duckboost 0.2.1** includes the penguin guide. Version 0.2.0 includes an earlier example. To check your installation, run this after loading duckboost.
 
 ```sql
 SELECT EXISTS (

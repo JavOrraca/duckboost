@@ -40,7 +40,7 @@ format:
             <img class="print" src="field-guide/assets/portrait-print.webp" alt="A golden duck swims across teal water. The ripples form a decision tree." fetchpriority="high">
           </div>
           <figcaption>
-            <a href="changelog.html">duckboost v0.2.0</a>
+            <a href="changelog.html">duckboost v0.2.1</a>
           </figcaption>
         </figure>
 
@@ -57,9 +57,9 @@ format:
               </a>
             </li>
             <li>
-              <a href="vignettes/native-trainer.html">
+              <a href="vignettes/tuning.html">
                 <span class="folio" aria-hidden="true">02</span>
-                <span class="entry"><strong>Inside the native trainer</strong><small>Explore how histograms and split rules shape a tree.</small></span>
+                <span class="entry"><strong>Is tuning worth it?</strong><small>Compare errors in grams, tree counts and SQL sizes.</small></span>
               </a>
             </li>
             <li>
@@ -69,9 +69,9 @@ format:
               </a>
             </li>
             <li>
-              <a href="vignettes/import-dumps.html">
+              <a href="vignettes/workflow.html">
                 <span class="folio" aria-hidden="true">04</span>
-                <span class="entry"><strong>Bring a trained model</strong><small>Import trees from XGBoost, LightGBM or CatBoost.</small></span>
+                <span class="entry"><strong>Score the next batch</strong><small>Save cleaning, predictions and decisions in one SQL file.</small></span>
               </a>
             </li>
           </ol>
@@ -84,9 +84,11 @@ format:
         <h2 id="reading-heading">Further reading</h2>
         <ul>
           <li><a href="use-cases.html">Use cases and choosing a trainer</a></li>
+          <li><a href="vignettes/native-trainer.html">Inside the native trainer</a></li>
+          <li><a href="vignettes/import-dumps.html">Import a trained model</a></li>
           <li><a href="benchmarks.html">Native trainer benchmarks</a></li>
           <li><a href="vignettes/split-and-preprocess.html">Splitting data and preprocessing</a></li>
-          <li><a href="vignettes/datasets.html">Iris and penguin datasets</a></li>
+          <li><a href="vignettes/datasets.html">Identify a penguin’s species</a></li>
           <li><a href="vignettes/prediction-intervals.html">Prediction intervals</a></li>
           <li><a href="vignettes/support-tickets-text.html">Classifying support tickets</a></li>
         </ul>

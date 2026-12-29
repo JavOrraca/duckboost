@@ -7,10 +7,10 @@ from pathlib import Path
 from urllib.request import urlopen
 from zipfile import ZipFile, ZipInfo
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 ARCHIVE = f"duckboost-plugin-{VERSION}"
 URL = f"https://github.com/JavOrraca/duckboost-plugin/releases/download/v{VERSION}/{ARCHIVE}.zip"
-DIGEST = "1b51b1fdc4107c631732dde4439c997f6108d043f311e6780282f641c44bb313"
+DIGEST = "d08ec69b09a3a8c4d227300d4dc7b869d1d59d82d929de5d6e1cb06a446ab494"
 OUTPUT = Path(__file__).resolve().parents[1] / "downloads"
 
 
@@ -52,12 +52,24 @@ def main():
         cowork = {"LICENSE": license_text}
         for member in (".claude-plugin/plugin.json", "README.md", "assets/icon.png"):
             cowork[member] = source.read(f"{plugin}/{member}")
-        for topic in ("setup", "regression", "classification", "export"):
+        shared = {f"data/{name}": source.read(f"{plugin}/data/{name}")
+                  for name in ("README.md", "penguins.csv")}
+        cowork.update(shared)
+        workflow = source.read(f"{plugin}/skills/duckboost-export/scripts/workflow.py")
+        for topic in ("setup", "prepare", "regression", "classification", "tune", "export"):
             skill = f"duckboost-{topic}"
-            path = f"{skill}/SKILL.md"
-            text = source.read(f"{plugin}/skills/{path}")
-            package(skill, {path: text, f"{skill}/LICENSE": license_text}, args.check)
-            cowork[f"skills/{path}"] = text
+            prefix = f"{plugin}/skills/{skill}/"
+            members = {key.removeprefix(prefix): source.read(key)
+                       for key in source.namelist() if key.startswith(prefix)}
+            if "SKILL.md" not in members:
+                raise SystemExit(f"No skill instructions for {skill}")
+            cowork.update({f"skills/{skill}/{key}": value for key, value in members.items()})
+            # Single-skill uploads cannot rely on sibling skills being installed.
+            if topic == "tune":
+                members["scripts/workflow.py"] = workflow
+            members.update(shared)
+            members["LICENSE"] = license_text
+            package(skill, {f"{skill}/{key}": value for key, value in members.items()}, args.check)
         package("duckboost-cowork", cowork, args.check)
 
 

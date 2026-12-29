@@ -34,8 +34,7 @@ def run_sql(sql: str, *, json_output: bool = False) -> str:
     from _helpers.example_data import rewrite_https_csv_for_exec
 
     _require_binary()
-    # Printed vignette SQL uses HTTPS CSVs; rewrite to a local cache for exec
-    # when httpfs is unavailable on this DuckDB pin.
+    # Use the bundled penguins CSV for offline renders.
     sql = rewrite_https_csv_for_exec(sql)
     cmd = [
         str(DUCKDB),
@@ -152,7 +151,8 @@ def show_export_roundtrip(
         f"predictions by ID. The largest absolute difference before rounding was "
         f"**{max(differences):.3g}**.\n"
     )
+    print("Here are the first five birds by ID.\n")
     print("| ID | Actual | duckboost | Exported SQL |")
     print("|---:|---:|---:|---:|")
-    for i, row in sorted(native.items()):
+    for i, row in sorted(native.items())[:5]:
         print(f"| {i} | {row['y']:.2f} | {row['pred']:.3f} | {plain[i]['pred']:.3f} |")

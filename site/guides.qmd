@@ -45,8 +45,8 @@ format:
         <h3>Inside the example</h3>
         <dl>
           <div><dt>Target</dt><dd>Body mass in grams</dd></div>
-          <div><dt>Features</dt><dd>Bill length, bill depth, flipper length and sex</dd></div>
-          <div><dt>Fit check</dt><dd>Root mean squared error on the training rows</dd></div>
+          <div><dt>Features</dt><dd>Bill length, bill depth and flipper length</dd></div>
+          <div><dt>Fit check</dt><dd>Average miss in grams on 69 unseen birds</dd></div>
         </dl>
       </div>
     </section>
@@ -64,11 +64,12 @@ format:
         <p>Start with data you can inspect. Split the rows before learning any preprocessing values, then fit and inspect your trees.</p>
       </div>
       <ul class="guide-list">
-        <li><a href="agents.html"><strong>Ask an agent to try duckboost</strong><span>Copy a prompt, check the setup and see how often a model misses late deliveries. No data file needed.</span></a></li>
-        <li><a href="vignettes/datasets.html"><strong>Practice with iris and penguins</strong><span>Read public CSVs, predict a species, and compare classification with body-mass regression.</span></a></li>
+        <li><a href="agents.html"><strong>Ask an agent to try duckboost</strong><span>Copy a prompt, check the setup and estimate weight and count missed Gentoos.</span></a></li>
+        <li><a href="vignettes/datasets.html"><strong>One dataset, three questions</strong><span>Estimate mass, identify Gentoos or choose among three species.</span></a></li>
         <li><a href="vignettes/split-and-preprocess.html"><strong>Split rows and prepare features</strong><span>Set aside validation and test rows. Learn medians and category levels on training data, then save them with a named-column model.</span></a></li>
-        <li><a href="vignettes/native-trainer.html"><strong>Work with the native trainer</strong><span>Can field measurements beat a guess of 4,000 grams? Test on 68 penguins and see which measurement helped most.</span></a></li>
-        <li><a href="vignettes/grouped-models.html"><strong>Train one model per group</strong><span>Fit a body-mass model per species. Score each held-out bird with its species model and compare the predictions with the species average.</span></a></li>
+        <li><a href="vignettes/native-trainer.html"><strong>Work with the native trainer</strong><span>Can field measurements beat the middle weight? Test on 69 penguins and see which measurement helped most.</span></a></li>
+        <li><a href="vignettes/tuning.html"><strong>Is tuning worth it?</strong><span>Compare validation errors, tree counts and SQL sizes before you choose how much to try.</span></a></li>
+        <li><a href="vignettes/grouped-models.html"><strong>Train one model per group</strong><span>Fit a body-mass model per species. Score each held-out bird with its species model and compare the predictions with the middle training weight for that species.</span></a></li>
       </ul>
     </section>
 
@@ -79,7 +80,8 @@ format:
       </div>
       <ul class="guide-list">
         <li><a href="vignettes/train-predict-export.html"><strong>Turn fitted trees into SQL</strong><span>Measure error on a holdout, export the trees, and check that plain SQL reproduces the model’s predictions in a fresh session.</span></a></li>
-        <li><a href="vignettes/prediction-intervals.html"><strong>How wide should a delivery window be?</strong><span>Compare prediction intervals for the same 300 deliveries. See which method gives shorter windows at 80%, 90% and 95% coverage.</span></a></li>
+        <li><a href="vignettes/workflow.html"><strong>Save the whole scoring workflow</strong><span>Apply cleaning, the model and a decision rule to new birds with one SQL file.</span></a></li>
+        <li><a href="vignettes/prediction-intervals.html"><strong>How wide is the likely range of weights?</strong><span>Compare ranges that cover the same share of penguins and see when calibration helps.</span></a></li>
         <li><a href="vignettes/import-dumps.html"><strong>Score a model trained elsewhere</strong><span>Import an XGBoost JSON dump, a LightGBM text model or a CatBoost JSON model and inspect its predictions in DuckDB.</span></a></li>
       </ul>
     </section>

@@ -2,7 +2,7 @@
 title: "Use cases and choosing a trainer"
 ---
 
-Suppose your team trains a model in R, but the nightly job that scores new orders runs in DuckDB. Can you keep both tools? If your model uses a [supported tree format](vignettes/import-dumps.qmd), you can import it, check its predictions and [export a plain SQL query](vignettes/train-predict-export.qmd) for the nightly job.
+Suppose your team trains a model in R, but the nightly job that scores new rows runs in DuckDB. Can you keep both tools? If your model uses a [supported tree format](vignettes/import-dumps.qmd), you can import it, check its predictions and [export a plain SQL query](vignettes/train-predict-export.qmd) for the nightly job.
 
 If the data already lives in DuckDB, you can also [train a first model in SQL](getting-started.qmd). Both approaches let you store models as JSON in a table and score rows where the data lives.
 
@@ -21,54 +21,17 @@ If the data already lives in DuckDB, you can also [train a first model in SQL](g
 | Batch scoring inside a warehouse or lakehouse | `duckboost_predict` over a table, or `duckboost_to_sql` for a `SELECT` any DuckDB session can run. |
 | Scoring where no ML runtime is allowed | Exported SQL is only `CASE` expressions and arithmetic. |
 | Retraining as a pipeline step | `CREATE TABLE models AS SELECT duckboost_train(...)` in the same scheduled SQL that builds features. |
-| Choosing a delivery window | [Compare prediction intervals](vignettes/prediction-intervals.qmd#matched-coverage) to see which method covers 9 in 10 orders with the shorter window. |
-| One model per group | `GROUP BY` trains a separate model per store, region or segment. See the [comparison with a group average](vignettes/grouped-models.qmd). |
-| Hyperparameter search in SQL | [Try six settings](vignettes/datasets.qmd#binary-with-a-grid-search-sex) and see why accuracy and log loss can favor different models. |
+| Estimating a range of weights | [Compare prediction intervals](vignettes/prediction-intervals.qmd#matched-coverage) to see how wide each range must be to cover the same share of penguins. |
+| One model per group | `GROUP BY` trains a separate model per store, region or segment. See the [comparison with a species median](vignettes/grouped-models.qmd). |
+| Hyperparameter search in SQL | [Compare tuning plans](vignettes/tuning.qmd) by validation error, tree count and file size. |
 | Models as data | Models are JSON strings in ordinary tables — versioned, diffed, joined, audited with SQL. |
 | Quick baselines during exploration | A few lines of SQL give a boosted-tree baseline and holdout metrics. |
 | Teaching and reproducible examples | The native trainer is deterministic and dependency-free. |
 | Routing support tickets | [Compare two ways to send messages to the right team](vignettes/support-tickets-text.qmd) using the ticket subject and body. |
 
-### Example: one model per group
+### One model per species
 
-```{python}
-#| echo: false
-#| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD duckboost;
-CREATE TABLE penguins AS
-SELECT
-  species,
-  body_mass_g::DOUBLE AS body_mass_g,
-  [bill_length_mm, bill_depth_mm, flipper_length_mm, (sex = 'male')::DOUBLE] AS features
-FROM read_csv('https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv', nullstr = 'NA')
-WHERE sex IS NOT NULL AND bill_length_mm IS NOT NULL;
-
-CREATE TABLE models AS
-SELECT
-  species,
-  count(*) AS n_rows,
-  duckboost_train(body_mass_g, features, MAP {
-    'backend': 'native',
-    'n_estimators': '50',
-    'max_depth': '2'
-  }) AS model
-FROM penguins
-GROUP BY species;
-
-SELECT
-  species,
-  any_value(n_rows) AS n_rows,
-  round(duckboost_evaluate_agg(model, body_mass_g, features, MAP {'metric': 'rmse'}), 1) AS training_rmse_g
-FROM models JOIN penguins USING (species)
-GROUP BY species, model
-ORDER BY species;
-""")
-```
-
-To check these models on held-out birds, follow [Train one model per group](vignettes/grouped-models.qmd). It compares each model with the average training mass for its species.
+If the field team already knows the species of each penguin, should we train a separate model for each species? [Compare those models](vignettes/grouped-models.qmd) with a simple guess using the middle training weight for each species. If the team needs to identify the species itself, [train a classifier](vignettes/datasets.qmd) using only bill and flipper measurements.
 
 ## When duckboost is not the right tool
 

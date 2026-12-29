@@ -1,6 +1,6 @@
-# Example datasets (offline tests)
+# Example datasets
 
-Thin CSV copies for **offline SQL tests** under `test/sql/duckboost/`. Getting Started and the website vignettes load the same data from public HTTPS URLs instead — see the [example datasets vignette](https://javorraca.github.io/duckboost/vignettes/datasets.html).
+The [walkthroughs](https://javorraca.github.io/duckboost/vignettes/datasets.html), agent guide and plugin all use the same Palmer penguins CSV. The iris file remains a test fixture for `test/sql/duckboost/`.
 
 | File | Rows | Source | License |
 | --- | --- | --- | --- |

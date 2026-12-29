@@ -5,12 +5,16 @@
 ## Start here
 
 - [Agent guide](https://javorraca.github.io/duckboost/AGENTS.md) has setup checks and runnable regression and classification SQL.
-- [First session](https://javorraca.github.io/duckboost/agents.html) explains the delivery examples.
+- [First session](https://javorraca.github.io/duckboost/agents.html) explains the penguin examples.
 - [Plugin](https://javorraca.github.io/duckboost/plugin.html) covers ChatGPT skill uploads, Claude Cowork, Claude Code and Codex. The [plugin repository](https://github.com/JavOrraca/duckboost-plugin) is the source for the skills and releases.
 - [SQL reference](https://javorraca.github.io/duckboost/reference.html) covers signatures, options and return types.
 - [Changelog](https://javorraca.github.io/duckboost/changelog.html) distinguishes releases from development builds.
 
 ## Workflows
+
+- [Palmer penguins CSV](https://raw.githubusercontent.com/JavOrraca/duckboost/main/data/penguins.csv) is also in both checkouts, with NA for missing measurements.
+- [Compare validation error, fitted trees and SQL size](https://javorraca.github.io/duckboost/vignettes/tuning.html)
+- [Save a scoring workflow](https://javorraca.github.io/duckboost/vignettes/workflow.html)
 
 - [Splits and preprocessing](https://javorraca.github.io/duckboost/vignettes/split-and-preprocess.html)
 - [Regression and classification](https://javorraca.github.io/duckboost/vignettes/datasets.html)

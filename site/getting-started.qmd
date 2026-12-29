@@ -1,6 +1,6 @@
 ---
 title: "Getting started"
-description: "Use duckboost in DuckDB to predict a penguin’s body mass, compare the estimate with its measured mass and read the training error in grams."
+description: "Use duckboost in DuckDB to predict a penguin’s body mass, compare the estimate with its measured mass and read the error on new birds in grams."
 ---
 
 How close can you get to a penguin’s weight without a scale? Use the [Palmer penguins](https://allisonhorst.github.io/palmerpenguins/) measurements to train a model in SQL, then compare its predictions with the recorded weights.
@@ -16,98 +16,97 @@ SELECT version() AS engine, extension_version
 FROM duckdb_extensions() WHERE extension_name = 'duckboost' AND loaded;
 ```
 
-The first column shows your DuckDB version. The second shows the installed duckboost version. The interval and raw-column guides require duckboost 0.1.0 or later. The [offline agent guide](agents.qmd#read-the-installed-copy-offline) requires 0.2.0 or later. If your platform still serves an older version, you can [build 0.2.0 from source](#build-from-source-optional).
+The first column shows your DuckDB version. The second shows the installed duckboost version. The interval and raw-column guides require duckboost 0.1.0 or later. The [offline agent guide](agents.qmd#read-the-installed-copy-offline) requires 0.2.0 or later. If your platform still serves an older version, you can [build 0.2.1 from source](#build-from-source-optional).
 
-Working with an agent? [Copy a prompt](agents.qmd) or tell it `Read https://javorraca.github.io/duckboost/AGENTS.md`. The guide includes a demo that runs without downloading data.
+Working with an agent? [Copy a prompt](agents.qmd) or tell it `Read https://javorraca.github.io/duckboost/AGENTS.md`. The plugin includes a copy of the data.
 
 ## 2. First model
 
-### Prepare the measurements
+### What does one row mean?
 
-The **target** is the value you want to predict, `body_mass_g`. Keep it separate from the four **features** the model can use to make a prediction. The list holds bill length, bill depth, flipper length and a number encoding sex (1 for male, 0 for female).
+Each row describes one penguin. The question is how heavy that penguin is, in grams. That answer is the **target**. The model gets three **features** it could use even if the scale were broken. They are the length and depth of the bill and the length of the flipper, all in millimetres.
+
+DuckDB can load [the CSV](https://raw.githubusercontent.com/JavOrraca/duckboost/main/data/penguins.csv) over HTTPS using `httpfs`. Offline, replace the URL with `data/penguins.csv` from the checkout. The file contains 344 birds. We leave out two whose weight is unknown.
 
 ```{python}
 #| echo: false
 #| output: asis
 from _helpers.duckrun import show
-
-load_sql = "LOAD duckboost;\n"
-penguins_sql = """
-CREATE TABLE penguins AS
-SELECT
-  body_mass_g::DOUBLE AS body_mass_g,
-  [bill_length_mm, bill_depth_mm, flipper_length_mm, (sex = 'male')::DOUBLE] AS features
-FROM read_csv(
-  'https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv',
-  nullstr = 'NA'
-)
-WHERE body_mass_g IS NOT NULL
-  AND bill_length_mm IS NOT NULL
-  AND sex IS NOT NULL;
-"""
-show(penguins_sql + """
-SELECT count(*) AS training_birds FROM penguins;
+from _helpers.example_data import BIRDS, TWO_WAY
+load_sql = "LOAD duckboost;"
+show(BIRDS.replace(load_sql, "") + """
+SELECT * FROM birds LIMIT 3;
 """, setup=load_sql)
 ```
 
-If DuckDB cannot load `httpfs` to read the HTTPS URL, [download the same penguins CSV](https://github.com/JavOrraca/duckboost/blob/v0.2.0/data/penguins.csv) and replace the URL in `read_csv` with the path to your copy. Keep `nullstr = 'NA'` so DuckDB recognizes missing values.
+### Put 69 birds aside
 
-### Fit the model and check five predictions
-
-`duckboost_train` combines the 333 rows into a single model with 40 trees. Each new tree learns to correct some of the model’s remaining errors. The `models` table holds one row, so pairing it with `penguins` lets `duckboost_predict` use the same model for every bird.
+Train on 273 birds. Keep the other 69 for a fair test. The split keeps each species represented, and the seed lets us repeat it.
 
 ```{python}
 #| echo: false
 #| output: asis
-fit_sql = """
-CREATE TABLE models AS
-SELECT duckboost_train(
-  body_mass_g, features,
-  MAP {
-    'backend': 'native',
-    'n_estimators': '40',
-    'max_depth': '3',
-    'learning_rate': '0.15',
-    'feature_names': 'bill_length_mm,bill_depth_mm,flipper_length_mm,male'
-  }
-) AS model
-FROM penguins;
-"""
-show(fit_sql + """
-SELECT
-  round(body_mass_g, 0) AS body_mass_g,
-  round(duckboost_predict(model, features), 0) AS pred_g
-FROM models, penguins
-ORDER BY body_mass_g, pred_g
-LIMIT 5;
-""", setup=load_sql + penguins_sql)
+prep = BIRDS + TWO_WAY
+show(TWO_WAY + """
+SELECT split, count(*) AS birds FROM samples GROUP BY split ORDER BY split;
+""", setup=BIRDS)
 ```
 
-The lightest bird weighed **2,700 g**. The model predicted **3,140 g**, an overestimate of **440 g**. Sorting by mass puts the five lightest birds first. How large are the errors across the whole table?
+### Learn from the training birds
 
-### Measure the training error
+The simplest guess is the middle weight of the training birds, every time. We save that guess and a model of 30 small decision trees side by side. Each new tree tries to correct errors left by the earlier ones.
+
+```{python}
+#| echo: false
+#| output: asis
+fit = """
+CREATE TEMP TABLE mass_fit AS
+SELECT median(body_mass_g) AS guess,
+       duckboost_train(body_mass_g,
+         [bill_length_mm, bill_depth_mm, flipper_length_mm],
+         MAP {'n_estimators':'30', 'max_depth':'3',
+              'learning_rate':'0.1', 'seed':'42'}) AS model
+FROM samples WHERE split = 'train';
+"""
+scoring = """
+CREATE TEMP VIEW predictions AS
+SELECT body_mass_g AS actual_g, guess,
+       duckboost_predict(model,
+         [bill_length_mm, bill_depth_mm, flipper_length_mm]) AS predicted_g
+FROM samples CROSS JOIN mass_fit WHERE split = 'test';
+"""
+show(fit + scoring + """
+SELECT actual_g, guess AS simple_guess_g, round(predicted_g) AS predicted_g,
+       round(abs(actual_g - predicted_g)) AS miss_g
+FROM predictions ORDER BY actual_g, predicted_g LIMIT 5;
+""", setup=prep)
+```
+
+Keep the three measurements in the same order when predicting. Each row above compares the actual weight with the simple guess and the model. The last column shows how many grams the model missed by, in either direction.
+
+### Did the model help?
+
+Average the misses across **all** test birds. This is the mean absolute error, or MAE. Lower is better. A perfect prediction for every bird would score zero.
 
 ```{python}
 #| echo: false
 #| output: asis
 show("""
-SELECT round(duckboost_evaluate_agg(
-  model, body_mass_g, features, MAP {'metric': 'rmse'}
-), 1) AS rmse_g
-FROM models, penguins;
-""", setup=load_sql + penguins_sql + fit_sql)
+SELECT count(*) AS test_birds,
+       round(avg(abs(actual_g - guess)), 1) AS baseline_mae_g,
+       round(avg(abs(actual_g - predicted_g)), 1) AS model_mae_g
+FROM predictions;
+""", setup=prep + fit + scoring)
 ```
 
-The **root mean squared error (RMSE)** is **224.4 g**. This calculation squares each error, averages the squares and takes the square root. Larger misses count more, and the result is back in grams.
-
-All 333 birds contributed to training, so this number can be optimistic. To estimate error on new birds, [set aside test rows before training](vignettes/split-and-preprocess.qmd). The [grouped models example](vignettes/grouped-models.qmd) does this for each species and checks whether the model beats a simple guess based on the average weight of the training birds.
+On these birds the average miss fell from **709 g to 256 g**. A different group can produce a different result. We chose the settings before looking at the test birds. To compare settings, start with a separate validation group.
 
 ## Next steps
 
-- [Train, predict and export](vignettes/train-predict-export.qmd) to run the model as plain SQL in another DuckDB session.
-- [Compare delivery windows](vignettes/prediction-intervals.qmd) to see how often a prediction interval contains the actual delivery time.
-- [Explore the native trainer](vignettes/native-trainer.qmd) to include categorical features and inspect which measurements the trees use.
-- [Try classification with iris and penguins](vignettes/datasets.qmd) to predict a species.
+- [Identify a Gentoo](vignettes/datasets.qmd) using the same measurements.
+- [Compare tree counts and SQL sizes](vignettes/tuning.qmd) before committing to a larger model.
+- [Save a scoring workflow](vignettes/workflow.qmd) for the next batch.
+- [Estimate a range of possible weights](vignettes/prediction-intervals.qmd) and check how often it contains the true mass.
 
 ::: {.callout-note collapse="true"}
 ## Which trainers are available?
@@ -122,7 +121,7 @@ ORDER BY backend;
 """, setup=load_sql)
 ```
 
-The `reference` row is the native trainer you just used. In a community build you can also import models trained by XGBoost, LightGBM or CatBoost. Training with XGBoost or LightGBM inside DuckDB requires a [custom build](https://github.com/JavOrraca/duckboost/blob/v0.2.0/PACKAGING.md#native-trainer-flags).
+The `reference` row is the native trainer you just used. In a community build you can also import models trained by XGBoost, LightGBM or CatBoost. Training with XGBoost or LightGBM inside DuckDB requires a [custom build](https://github.com/JavOrraca/duckboost/blob/v0.2.1/PACKAGING.md#native-trainer-flags).
 :::
 
 ## Build from source (optional)
@@ -140,7 +139,7 @@ On macOS, Xcode Command Line Tools plus Homebrew `cmake` is enough. On Ubuntu/De
 ### Clone and build
 
 ```bash
-git clone --branch v0.2.0 --recurse-submodules https://github.com/JavOrraca/duckboost.git
+git clone --branch v0.2.1 --recurse-submodules https://github.com/JavOrraca/duckboost.git
 cd duckboost
 make
 ```

@@ -109,7 +109,7 @@ format:
 
 Signatures below match `SELECT * FROM duckdb_functions() WHERE function_name LIKE 'duckboost%'` on `build/release/duckdb`, including parameter names. MAP keys come from the parsers in `src/model.cpp` and `src/import.cpp`. Table-macro argument types are NULL in `duckdb_functions()`; the types stated for the table macros are taken from their bodies in `src/duckboost_functions.cpp`.
 
-Every example is a new in-memory database. `LOAD` uses the unsigned extension path relative to the repository root.
+Start each example in a fresh DuckDB session with duckboost installed. The penguin examples use the same [CSV](https://raw.githubusercontent.com/JavOrraca/duckboost/main/data/penguins.csv) as the [first model](getting-started.qmd). Replace the URL with `data/penguins.csv` offline. The vendor import uses a small fixture from this repository.
 
 </details>
 
@@ -180,42 +180,43 @@ Multiclass uses softmax cross-entropy and requires integer class indices `0, 1, 
 #| echo: false
 #| output: asis
 from _helpers.duckrun import show
+from _helpers.example_data import BIRDS, TWO_WAY, THREE_WAY, PENGUINS_FROM_URL
 
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE train AS
-SELECT i::DOUBLE AS x, (2 * i)::DOUBLE AS y FROM range(12) t(i);
-SELECT left(model, 80) AS model_prefix
-FROM (
-  SELECT duckboost_train(
-    y, [x],
-    MAP {'task': 'regression', 'n_estimators': '4', 'max_depth': '2', 'feature_names': 'x'}
-  ) AS model
-  FROM train
-);
+measurements = """
+CREATE TEMP VIEW measured AS
+SELECT *, [bill_length_mm, bill_depth_mm, flipper_length_mm] AS features
+FROM samples;
+"""
+prepare = BIRDS + TWO_WAY + measurements
+fit = prepare + """
+CREATE TEMP TABLE models AS
+SELECT duckboost_train(body_mass_g, features, MAP {
+  'n_estimators':'30', 'max_depth':'3', 'learning_rate':'0.1', 'seed':'42',
+  'feature_names':'bill_length_mm,bill_depth_mm,flipper_length_mm'
+}) AS model
+FROM measured WHERE split = 'train';
+"""
+show(fit + """
+SELECT left(model, 80) AS model_prefix FROM models;
 """)
 ```
 
-A three-class model: the label is `0`, `1`, or `2`, and the model stores one tree per class per round.
+For three species the labels are Adelie (0), Chinstrap (1) and Gentoo (2). Each round fits one tree per species.
 
 ```{python}
 #| echo: false
 #| output: asis
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE train AS
-SELECT (i // 10)::DOUBLE AS y, [i::DOUBLE] AS features FROM range(30) t(i);
-CREATE TABLE models AS
+show(prepare + """
+CREATE TEMP TABLE models AS
 SELECT duckboost_train(
-  y, features,
-  MAP {'task': 'multiclass', 'n_estimators': '5', 'max_depth': '2'}
-) AS model
-FROM train;
-SELECT
-  x,
-  duckboost_predict(model, [x]) AS class,
-  list_transform(duckboost_predict_proba(model, [x]), lambda p: round(p, 3)) AS proba
-FROM models, (VALUES (3.0), (14.0), (27.0)) v(x);
+  CASE species WHEN 'Adelie' THEN 0 WHEN 'Chinstrap' THEN 1 ELSE 2 END,
+  features, MAP {'task':'multiclass', 'n_estimators':'30', 'max_depth':'3'}
+) AS model FROM measured WHERE split = 'train';
+SELECT DISTINCT ON (species) species, duckboost_predict(model, features) AS class,
+       list_transform(duckboost_predict_proba(model, features),
+                      lambda p: round(p, 3)) AS probabilities
+FROM models, measured WHERE split = 'test'
+ORDER BY species, body_mass_g, features;
 """)
 ```
 
@@ -270,19 +271,10 @@ Regression returns the numeric prediction. Binary returns a probability in `(0, 
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE train AS
-SELECT i::DOUBLE AS x, (2 * i)::DOUBLE AS y FROM range(12) t(i);
-CREATE TABLE models AS
-SELECT duckboost_train(
-  y, [x],
-  MAP {'n_estimators': '4', 'max_depth': '2', 'feature_names': 'x'}
-) AS model
-FROM train;
-SELECT duckboost_predict(model, [4.0]) AS pred FROM models;
+show(fit + """
+SELECT body_mass_g, round(duckboost_predict(model, features)) AS predicted_g
+FROM models, measured WHERE split = 'test'
+ORDER BY body_mass_g, features LIMIT 3;
 """)
 ```
 
@@ -305,20 +297,15 @@ Regression returns a one-element list holding `duckboost_predict`. Binary return
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE train AS
-SELECT i::DOUBLE AS x, CASE WHEN i > 6 THEN 1.0 ELSE 0.0 END AS y
-FROM range(12) t(i);
-CREATE TABLE models AS
-SELECT duckboost_train(
-  y, [x],
-  MAP {'task': 'binary', 'n_estimators': '8', 'max_depth': '2', 'feature_names': 'x'}
-) AS model
-FROM train;
-SELECT duckboost_predict_proba(model, [10.0]) AS proba FROM models;
+show(prepare + """
+CREATE TEMP TABLE models AS
+SELECT duckboost_train((species = 'Gentoo')::DOUBLE, features,
+         MAP {'task':'binary', 'n_estimators':'30', 'max_depth':'3'}) AS model
+FROM measured WHERE split = 'train';
+-- Probabilities are in the order [other, Gentoo].
+SELECT DISTINCT ON (species) species, duckboost_predict_proba(model, features) AS probabilities
+FROM models, measured WHERE split = 'test'
+ORDER BY species, body_mass_g, features;
 """)
 ```
 
@@ -362,22 +349,12 @@ What the scalar function returns for each metric:
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE train AS
-SELECT i::DOUBLE AS x, (2 * i)::DOUBLE AS y FROM range(12) t(i);
-CREATE TABLE models AS
-SELECT duckboost_train(
-  y, [x], MAP {'n_estimators': '4', 'max_depth': '2', 'feature_names': 'x'}
-) AS model
-FROM train;
-SELECT
-  duckboost_evaluate(model, y, [x]) AS auto_squared_error,
-  duckboost_evaluate(model, y, [x], MAP {'metric': 'mae'}) AS abs_error
-FROM models, train
-WHERE x = 4;
+show(fit + """
+SELECT body_mass_g,
+       round(duckboost_evaluate(model, body_mass_g, features,
+             MAP {'metric':'mae'}), 1) AS absolute_error_g
+FROM models, measured WHERE split = 'test'
+ORDER BY body_mass_g, features LIMIT 3;
 """)
 ```
 
@@ -416,19 +393,10 @@ ROC AUC needs both classes present in each binary reduction; otherwise evaluate 
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE train AS
-SELECT i::DOUBLE AS x, (2 * i)::DOUBLE AS y FROM range(12) t(i);
-CREATE TABLE models AS
-SELECT duckboost_train(
-  y, [x], MAP {'n_estimators': '4', 'max_depth': '2', 'feature_names': 'x'}
-) AS model
-FROM train;
-SELECT duckboost_evaluate_agg(m.model, t.y, [t.x], MAP {'metric': 'rmse'}) AS rmse
-FROM models m, train t;
+show(fit + """
+SELECT round(duckboost_evaluate_agg(model, body_mass_g, features,
+             MAP {'metric':'mae'}), 1) AS mae_g
+FROM models, measured WHERE split = 'test';
 """)
 ```
 
@@ -462,18 +430,9 @@ duckboost_to_sql(model VARCHAR, table_name VARCHAR, feature_columns VARCHAR[], o
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE train AS
-SELECT i::DOUBLE AS x, (2 * i)::DOUBLE AS y FROM range(8) t(i);
-CREATE TABLE models AS
-SELECT duckboost_train(
-  y, [x], MAP {'n_estimators': '2', 'max_depth': '1', 'feature_names': 'x'}
-) AS model
-FROM train;
-SELECT left(duckboost_to_sql(model, 'train', ['x']), 120) AS sql_prefix
+show(fit + """
+SELECT left(duckboost_to_sql(model, 'incoming',
+       ['bill_length_mm','bill_depth_mm','flipper_length_mm']), 120) AS sql_prefix
 FROM models;
 """)
 ```
@@ -501,7 +460,7 @@ duckboost_import(backend VARCHAR, dump VARCHAR, options MAP(VARCHAR, VARCHAR)) -
 from _helpers.duckrun import show
 
 show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
+LOAD duckboost;
 SELECT duckboost_predict(model, [1.0]) AS pred
 FROM (
   SELECT duckboost_import(
@@ -557,19 +516,7 @@ duckboost_importance(model VARCHAR, options MAP(VARCHAR, VARCHAR)) -> TABLE(...)
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE train AS
-SELECT i::DOUBLE AS x_signal, ((i * 17) % 11)::DOUBLE AS x_noise, (3.0 * i)::DOUBLE AS y
-FROM range(40) t(i);
-CREATE TABLE models AS
-SELECT duckboost_train(
-  y, [x_signal, x_noise],
-  MAP {'n_estimators': '20', 'max_depth': '3', 'feature_names': 'x_signal,x_noise', 'seed': '7'}
-) AS model
-FROM train;
+show(fit + """
 SET VARIABLE trained_model = (SELECT model FROM models);
 SELECT variable, round(importance, 3) AS importance, frequency
 FROM duckboost_importance(getvariable('trained_model'))
@@ -601,7 +548,7 @@ Table function with no arguments. Columns from the bind function: `backend VARCH
 from _helpers.duckrun import show
 
 show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
+LOAD duckboost;
 SELECT backend, training_supported FROM duckboost_backends() ORDER BY backend;
 """)
 ```
@@ -618,7 +565,7 @@ Rows are the compile flags `DUCKBOOST_WITH_XGBOOST`, `DUCKBOOST_WITH_LIGHTGBM`, 
 from _helpers.duckrun import show
 
 show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
+LOAD duckboost;
 SELECT name, enabled FROM duckboost_build_info() ORDER BY name;
 """)
 ```
@@ -649,17 +596,11 @@ Pass the table name as a VARCHAR literal. `y`, `features`, `weight`, and `is_val
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE train AS
-SELECT i::DOUBLE AS x, (2 * i)::DOUBLE AS y FROM range(12) t(i);
+show(prepare + """
+CREATE TEMP VIEW training AS SELECT * FROM measured WHERE split = 'train';
 SELECT left(model, 60) AS model_prefix
-FROM duckboost_fit(
-  'train', y, [x],
-  options := MAP {'n_estimators': '4', 'max_depth': '2', 'feature_names': 'x'}
-);
+FROM duckboost_fit('training', body_mass_g, features,
+  options := MAP {'n_estimators':'30', 'max_depth':'3', 'seed':'42'});
 """)
 ```
 
@@ -689,19 +630,11 @@ FROM query_table(source::VARCHAR)
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE train AS
-SELECT i::DOUBLE AS x, (2 * i)::DOUBLE AS y FROM range(12) t(i);
-CREATE TABLE models AS
-SELECT duckboost_train(
-  y, [x], MAP {'n_estimators': '4', 'max_depth': '2', 'feature_names': 'x'}
-) AS model
-FROM train;
-SELECT * FROM duckboost_score((SELECT model FROM models), 'train', [x])
-WHERE x = 4;
+show(fit + """
+CREATE TEMP VIEW testing AS SELECT * FROM measured WHERE split = 'test';
+SELECT body_mass_g, round(prediction) AS predicted_g
+FROM duckboost_score((SELECT model FROM models), 'testing', features)
+ORDER BY body_mass_g, features LIMIT 3;
 """)
 ```
 
@@ -729,15 +662,8 @@ The assignment is a hash of each row's values, so adding a column or changing a 
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE t AS SELECT i, i % 2 AS grp FROM range(20) r(i);
-SELECT grp, split, count(*) AS n
-FROM duckboost_initial_split('t', prop := 0.8, strata := grp)
-GROUP BY ALL
-ORDER BY ALL;
+show(BIRDS + TWO_WAY + """
+SELECT species, split, count(*) AS n FROM samples GROUP BY ALL ORDER BY ALL;
 """)
 ```
 
@@ -760,15 +686,8 @@ duckboost_initial_validation_split(source, prop := [0.6, 0.2], strata := NULL, s
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE t AS SELECT i FROM range(20) r(i);
-SELECT split, count(*) AS n
-FROM duckboost_initial_validation_split('t', prop := [0.5, 0.25])
-GROUP BY ALL
-ORDER BY ALL;
+show(BIRDS + THREE_WAY + """
+SELECT split, count(*) AS n FROM samples GROUP BY split ORDER BY split;
 """)
 ```
 
@@ -791,15 +710,10 @@ Rows are dealt to folds in turn, ordered by stratum and then by the seeded hash,
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE t AS SELECT i FROM range(11) r(i);
-SELECT fold, count(*) AS n
-FROM duckboost_vfold('t', v := 3)
-GROUP BY fold
-ORDER BY fold;
+show(BIRDS + TWO_WAY + """
+CREATE TEMP VIEW training AS SELECT * FROM samples WHERE split = 'train';
+SELECT fold, count(*) AS n FROM duckboost_vfold('training', v := 5, strata := species, seed := 42)
+GROUP BY fold ORDER BY fold;
 """)
 ```
 
@@ -886,19 +800,17 @@ Returns `x` if it is in `levels`, `NULL` if `x` is `NULL`, and `other` otherwise
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.duckrun import show
-
-show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
-CREATE TABLE t AS FROM (VALUES ('a'), ('a'), ('a'), ('b'), ('b'), ('c'), (NULL)) v(x);
-CREATE TABLE prep AS SELECT duckboost_levels(x) AS lv, duckboost_levels(x, min_count := 2) AS common FROM t;
-SELECT
-  x,
-  duckboost_dummy(x, lv) AS dummy,
-  duckboost_dummy(x, lv, one_hot := true) AS one_hot,
-  duckboost_integer(x, lv) AS integer,
-  duckboost_other(x, common) AS pooled
-FROM t, prep;
+show(f"LOAD duckboost;\nCREATE TEMP TABLE islands AS SELECT island {PENGUINS_FROM_URL};\n" + """
+CREATE TEMP TABLE prep AS
+SELECT duckboost_levels(island) AS levels,
+       duckboost_levels(island, min_count := 60) AS common
+FROM islands;
+SELECT DISTINCT island,
+       duckboost_dummy(island, levels) AS dummy,
+       duckboost_dummy(island, levels, one_hot := true) AS one_hot,
+       duckboost_integer(island, levels) AS code,
+       duckboost_other(island, common) AS pooled
+FROM islands, prep ORDER BY island;
 """)
 ```
 
@@ -908,7 +820,7 @@ FROM t, prep;
 from _helpers.duckrun import show
 
 show("""
-LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';
+LOAD duckboost;
 SELECT
   duckboost_dummy_names('island', ['Biscoe', 'Dream', 'Torgersen']) AS dummy_names,
   duckboost_dummy_names('island', ['Biscoe', 'Dream', 'Torgersen'], one_hot := true) AS one_hot_names;

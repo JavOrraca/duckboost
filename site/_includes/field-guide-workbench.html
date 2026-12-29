@@ -27,35 +27,38 @@
     </div>
     <div class="workbench-sample" id="workbench-train">
       <div class="workbench-note">
-        <h3>Fit a curve</h3>
-        <p>Generate 100 points on a parabola, train a regression model and save it in a table called <code>fit</code>.</p>
+        <h3>Estimate weight</h3>
+        <p>Use flipper length to estimate weight in grams. DuckDB reads the bundled CSV over HTTPS. Offline, use <code>data/penguins.csv</code> from a checkout. The <a href="getting-started.html">full walkthrough</a> also shows how to test the model.</p>
       </div>
-      <pre class="workbench-code"><code><span class="workbench-keyword">CREATE TABLE</span> fit <span class="workbench-keyword">AS</span>
-<span class="workbench-keyword">SELECT</span> <span class="workbench-fn">duckboost_train</span>(y, [x]) <span class="workbench-keyword">AS</span> model
-<span class="workbench-keyword">FROM</span> (<span class="workbench-keyword">SELECT</span> i::DOUBLE <span class="workbench-keyword">AS</span> x,
-             (i * i)::DOUBLE <span class="workbench-keyword">AS</span> y
-      <span class="workbench-keyword">FROM</span> <span class="workbench-fn">range</span>(100) t(i)) data;</code></pre>
+      <pre class="workbench-code"><code><span class="workbench-keyword">CREATE TEMP TABLE</span> fit <span class="workbench-keyword">AS</span>
+<span class="workbench-keyword">SELECT</span> <span class="workbench-fn">duckboost_train</span>(
+  body_mass_g, [flipper_length_mm],
+  MAP {<span class="workbench-str">'n_estimators':'30'</span>}) <span class="workbench-keyword">AS</span> model
+<span class="workbench-keyword">FROM</span> <span class="workbench-fn">read_csv</span>(
+  <span class="workbench-str">'https://raw.githubusercontent.com/JavOrraca/duckboost/main/data/penguins.csv'</span>,
+  nullstr=<span class="workbench-str">'NA'</span>)
+<span class="workbench-keyword">WHERE</span> body_mass_g IS NOT NULL;</code></pre>
     </div>
     <div class="workbench-sample" id="workbench-export">
       <div class="workbench-note">
         <h3>Get a scoring query</h3>
-        <p>Use the model from the Train step to generate a SQL query. Run the returned query to predict a value for <code>x = 4</code>.</p>
+        <p>Run this after Train. Then run the returned query to estimate the weight of a bird with a 200 mm flipper.</p>
       </div>
-      <pre class="workbench-code"><code><span class="workbench-keyword">CREATE TABLE</span> scoring_rows <span class="workbench-keyword">AS</span>
-<span class="workbench-keyword">SELECT</span> 4.0::DOUBLE <span class="workbench-keyword">AS</span> x;
+      <pre class="workbench-code"><code><span class="workbench-keyword">CREATE TEMP TABLE</span> incoming <span class="workbench-keyword">AS</span>
+<span class="workbench-keyword">SELECT</span> 200 <span class="workbench-keyword">AS</span> flipper_length_mm;
 <span class="workbench-keyword">SELECT</span> <span class="workbench-fn">duckboost_to_sql</span>(
-  model, <span class="workbench-str">'scoring_rows'</span>, [<span class="workbench-str">'x'</span>])
+  model, <span class="workbench-str">'incoming'</span>, [<span class="workbench-str">'flipper_length_mm'</span>])
 <span class="workbench-keyword">FROM</span> fit;</code></pre>
     </div>
     <div class="workbench-sample" id="workbench-agent" data-copy-label="prompt">
       <div class="workbench-note">
         <h3>Ask an agent</h3>
-        <p>Paste this prompt into an agent with DuckDB access. Try two models on simulated data, then <a href="agents.html">ask about your own data</a> or <a href="plugin.html">install the plugin</a>.</p>
+        <p>Paste this prompt into an agent with DuckDB access. Try two models on penguins, then <a href="agents.html">ask about your own data</a> or <a href="plugin.html">install the plugin</a>.</p>
       </div>
       <pre class="workbench-code"><code>Read https://javorraca.github.io/duckboost/AGENTS.md
-Check my DuckDB setup, then try the delivery examples.
-How far off are the time estimates?
-How many late trips did we miss?</code></pre>
+Check my DuckDB setup, then try the two penguin examples.
+How far off are the weight estimates?
+How many Gentoos did we miss?</code></pre>
     </div>
     <p class="workbench-status" role="status"></p>
   </div>
