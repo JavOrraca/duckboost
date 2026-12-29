@@ -1,0 +1,152 @@
+# name: test/sql/duckboost/aggregate_validation.test
+# description: Mixed fits and options, nonfinite targets and classification label validation
+# group: [duckboost]
+
+require duckboost
+
+statement error
+SELECT duckboost_train('nan'::DOUBLE, [1]);
+----
+target y must be finite
+
+statement error
+SELECT duckboost_train(y, [1], holdout) FROM (VALUES (1, false), ('inf'::DOUBLE, true)) t(y, holdout);
+----
+target y must be finite
+
+statement error
+SELECT duckboost_train(1e100, [1], MAP {'task':'multiclass', 'n_classes':'2'});
+----
+exceeds the supported class range
+
+# Each model is correct for its own row. Pooling the models in a single
+# aggregate used to evaluate both rows against whichever fit arrived first.
+statement ok
+CREATE TABLE fits AS
+SELECT y, duckboost_train(y, [0], MAP {'n_estimators': '1'}) AS model
+FROM (VALUES (0), (10)) t(y) GROUP BY y;
+
+query R
+SELECT avg(duckboost_evaluate(model, y, [0], MAP {'metric': 'mae'})) FROM fits;
+----
+0
+
+query IR
+SELECT y, duckboost_evaluate_agg(model, y, [0], MAP {'metric': 'mae'}) FROM fits GROUP BY y ORDER BY y;
+----
+0	0
+10	0
+
+statement error
+SELECT duckboost_evaluate_agg(model, y, [0], MAP {'metric': 'mae'} ORDER BY y) FROM fits;
+----
+model must be constant
+
+statement error
+SELECT duckboost_evaluate_agg(model, y, [0] ORDER BY y DESC) FROM fits;
+----
+model must be constant
+
+statement error
+SELECT duckboost_evaluate_agg(model, y, [0], MAP {'metric': metric})
+FROM fits, (VALUES ('mae'), ('rmse')) t(metric) GROUP BY y;
+----
+options must be constant
+
+statement error
+SELECT duckboost_train(i, [i], MAP {'n_estimators': i::VARCHAR} ORDER BY i) FROM range(1, 4) t(i);
+----
+options must be constant
+
+statement error
+SELECT duckboost_train(i, [i], MAP {'n_estimators': i::VARCHAR} ORDER BY i DESC) FROM range(1, 4) t(i);
+----
+options must be constant
+
+# Same option values in a different key order are accepted.
+query I
+SELECT duckboost_train(i, [i], opts) IS NOT NULL
+FROM (VALUES (1, MAP {'n_estimators':'1','max_depth':'2'}),
+             (2, MAP {'max_depth':'2','n_estimators':'1'})) t(i, opts);
+----
+true
+
+# Exercise multiple chunks and partial aggregate states. The inputs change
+# only between the two row groups, so the combine step must also check them.
+statement ok
+SET threads = 4;
+
+statement ok
+CREATE TABLE batches AS SELECT (i // 122880) AS batch FROM range(245760) t(i);
+
+statement error
+SELECT duckboost_train(batch, [0], MAP {'max_depth': (batch + 1)::VARCHAR}) FROM batches;
+----
+options must be constant
+
+statement error
+SELECT duckboost_evaluate_agg(model, batch, [0]) FROM batches JOIN fits ON y = batch * 10;
+----
+model must be constant
+
+statement error
+SELECT duckboost_evaluate_agg(model, batch, [0], MAP {'metric': if(batch=0, 'mae', 'rmse')})
+FROM batches, fits WHERE y = 0;
+----
+options must be constant
+
+statement ok
+CREATE TABLE models AS SELECT
+    duckboost_train(i, [i], MAP {'n_estimators':'1'}) AS reg,
+    duckboost_train(i % 2, [i], MAP {'task':'binary','n_estimators':'1'}) AS bin,
+    duckboost_train(i % 3, [i], MAP {'task':'multiclass','n_estimators':'1'}) AS multi
+FROM range(6) t(i);
+
+statement error
+SELECT duckboost_evaluate(bin, 2, [1], MAP {'metric':'logloss'}) FROM models;
+----
+binary logloss expects labels 0 or 1
+
+statement error
+SELECT duckboost_evaluate_agg(bin, 2, [1], MAP {'metric':'logloss'}) FROM models;
+----
+binary logloss expects labels 0 or 1
+
+statement error
+SELECT duckboost_evaluate(multi, 1.5, [1], MAP {'metric':'logloss'}) FROM models;
+----
+non-negative integer class labels
+
+statement error
+SELECT duckboost_evaluate_agg(multi, 1e100, [1], MAP {'metric':'logloss'}) FROM models;
+----
+multiclass label out of range
+
+statement error
+SELECT duckboost_evaluate(bin, 'nan'::DOUBLE, [1], MAP {'metric':'accuracy'}) FROM models;
+----
+non-negative integer class labels
+
+statement error
+SELECT duckboost_evaluate_agg(multi, 3, [1]) FROM models;
+----
+multiclass label out of range
+
+statement error
+SELECT duckboost_evaluate(reg, 0, [1], MAP {'metric':'accuracy'}) FROM models;
+----
+requires a binary or multiclass model
+
+statement error
+SELECT duckboost_evaluate_agg(reg, 0, [1], MAP {'metric':'logloss'}) FROM models;
+----
+requires a binary or multiclass model
+
+query II
+SELECT avg(duckboost_evaluate(bin, i % 2, [i], MAP {'metric':'accuracy'}))
+       = duckboost_evaluate_agg(bin, i % 2, [i]),
+       abs(avg(duckboost_evaluate(multi, i % 3, [i], MAP {'metric':'logloss'}))
+         - duckboost_evaluate_agg(multi, i % 3, [i], MAP {'metric':'logloss'})) < 1e-12
+FROM models, range(6) t(i);
+----
+true	true

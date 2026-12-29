@@ -2,12 +2,17 @@
 #include "duckboost/json_util.hpp"
 #include "duckboost/native_train.hpp"
 
+#include "duckdb/common/case_insensitive_map.hpp"
 #include "duckdb/common/numeric_utils.hpp"
 #include "duckdb/common/string_util.hpp"
 
 #include <algorithm>
+#include <cerrno>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <limits>
 #include <numeric>
 #include <sstream>
 #include <unordered_map>
@@ -103,8 +108,9 @@ string TreeToSQL(const BoostTree &tree, const vector<string> &feature_columns, i
 	// Truncation already maps tiny categorical values to zero.
 	if (backend == BoostBackend::LIGHTGBM &&
 	    (node.compare == SplitCompare::LESS || node.category_cast != CategoryCast::LIGHTGBM)) {
-		feature = "(CASE WHEN abs(" + feature + ") <= " + FormatDoubleSQL(LIGHTGBM_ZERO_THRESHOLD) + " THEN 0e0 ELSE " +
-		          feature + " END)";
+		// Match the DOUBLE input to predict, including the signed integer minima where abs(INT) overflows.
+		feature = "(CASE WHEN abs(" + feature + "::DOUBLE) <= " + FormatDoubleSQL(LIGHTGBM_ZERO_THRESHOLD) +
+		          " THEN 0e0 ELSE " + feature + " END)";
 	}
 	auto missing = feature + " IS NULL OR isnan(" + feature + ")";
 	bool missing_left = node.default_left;
@@ -242,8 +248,8 @@ string SqlCtrElementValueExpr(const CtrCombineElement &element, const vector<str
 	auto feature = QuoteIdent(feature_columns[element.feature_index]);
 	switch (element.kind) {
 	case CtrElementKind::CAT_FEATURE_VALUE:
-		// Feature is already a CityHash; cast through INT then UINT32 bit pattern.
-		return "CAST(CAST(CAST(ROUND(" + feature + ") AS BIGINT) AS INTEGER) AS UINTEGER)::UHUGEINT";
+		// Keep the low 32 bits like FeatureHashU64. A SQL unsigned cast rejects negative hashes.
+		return "(round(" + feature + ")::BIGINT & 4294967295::BIGINT)::UHUGEINT";
 	case CtrElementKind::FLOAT_FEATURE:
 		return "(CASE WHEN " + feature + " >= " + FormatDoubleSQL(element.border_or_value) +
 		       " THEN 1::UHUGEINT ELSE 0::UHUGEINT END)";
@@ -256,7 +262,7 @@ string SqlCtrElementValueExpr(const CtrCombineElement &element, const vector<str
 }
 
 string SqlCombineCtrHashExpr(const CtrFeatureSpec &ctr, const vector<string> &feature_columns) {
-	const string magic = "5260239421824346981::UHUGEINT"; // 0x4906ba494954cb65
+	const string magic = std::to_string(CTR_MAGIC_MULT) + "::UHUGEINT";
 	const string mod = "18446744073709551616::UHUGEINT";
 	string hash = "0::UHUGEINT";
 	auto append_value = [&](const string &value_expr) {
@@ -447,6 +453,33 @@ string BackendCapabilityNote(BoostBackend backend) {
 	}
 }
 
+static uint64_t ParseTrainingInteger(const string &key, string text,
+                                     uint64_t limit = std::numeric_limits<int32_t>::max()) {
+	StringUtil::Trim(text);
+	// stoull accepts a leading minus and wraps it to an unsigned value.
+	uint64_t result;
+	auto end = text.data() + text.size();
+	auto parsed = std::from_chars(text.data(), end, result);
+	if (parsed.ec != std::errc() || parsed.ptr != end || result > limit) {
+		throw InvalidInputException("duckboost: %s must be a non-negative integer up to %llu, got '%s'", key,
+		                            (unsigned long long)limit, text);
+	}
+	return result;
+}
+
+double ParseTrainingReal(const string &key, const string &value) {
+	auto text = value;
+	StringUtil::Trim(text);
+	char *end = nullptr;
+	errno = 0;
+	auto result = std::strtod(text.c_str(), &end);
+	if (errno == ERANGE || text.empty() || end != text.c_str() + text.size() || !std::isfinite(result) ||
+	    text.find_first_not_of("0123456789.eE+-") != string::npos) {
+		throw InvalidInputException("duckboost: %s must be a finite number, got '%s'", key, value);
+	}
+	return result;
+}
+
 TrainOptions TrainOptions::FromMap(const unordered_map<string, string> &options) {
 	TrainOptions result;
 	string max_leaves_key = "max_leaves";
@@ -483,47 +516,47 @@ TrainOptions TrainOptions::FromMap(const unordered_map<string, string> &options)
 				}
 			}
 		} else if (key == "quantile_alpha" || key == "expectile_alpha" || key == "tau") {
-			result.objective_alpha = std::stod(value);
+			result.objective_alpha = ParseTrainingReal(key, value);
 			result.objective_alpha_set = true;
 		} else if (key == "n_estimators" || key == "num_boost_round" || key == "iterations") {
-			result.n_estimators = static_cast<idx_t>(std::stoull(value));
+			result.n_estimators = ParseTrainingInteger(key, value);
 		} else if (key == "max_depth" || key == "depth") {
-			result.max_depth = static_cast<idx_t>(std::stoull(value));
+			result.max_depth = ParseTrainingInteger(key, value);
 			result.max_depth_set = true;
 		} else if (key == "growth_policy" || key == "grow_policy") {
 			result.growth_policy = GrowthPolicyFromString(value);
 			result.growth_policy_set = true;
 		} else if (key == "max_leaves" || key == "num_leaves" || key == "max_leaf_nodes") {
-			result.max_leaves = static_cast<idx_t>(std::stoull(value));
+			result.max_leaves = ParseTrainingInteger(key, value);
 			result.max_leaves_set = true;
 			max_leaves_key = entry.first;
 		} else if (key == "learning_rate" || key == "eta" || key == "lr") {
-			result.learning_rate = std::stod(value);
+			result.learning_rate = ParseTrainingReal(key, value);
 		} else if (key == "min_samples_leaf" || key == "min_data_in_leaf") {
-			result.min_samples_leaf = static_cast<idx_t>(std::stoull(value));
+			result.min_samples_leaf = ParseTrainingInteger(key, value);
 		} else if (key == "min_child_weight") {
-			result.min_child_weight = std::stod(value);
+			result.min_child_weight = ParseTrainingReal(key, value);
 		} else if (key == "max_bins") {
-			result.max_bins = static_cast<idx_t>(std::stoull(value));
+			result.max_bins = ParseTrainingInteger(key, value);
 		} else if (key == "reg_lambda" || key == "lambda" || key == "lambda_l2") {
-			result.reg_lambda = std::stod(value);
+			result.reg_lambda = ParseTrainingReal(key, value);
 		} else if (key == "reg_alpha" || key == "alpha" || key == "lambda_l1") {
-			result.reg_alpha = std::stod(value);
+			result.reg_alpha = ParseTrainingReal(key, value);
 		} else if (key == "min_split_gain" || key == "gamma") {
-			result.min_split_gain = std::stod(value);
+			result.min_split_gain = ParseTrainingReal(key, value);
 		} else if (key == "subsample" || key == "bagging_fraction") {
-			result.subsample = std::stod(value);
+			result.subsample = ParseTrainingReal(key, value);
 		} else if (key == "colsample_bytree" || key == "colsample" || key == "feature_fraction") {
-			result.colsample_bytree = std::stod(value);
+			result.colsample_bytree = ParseTrainingReal(key, value);
 		} else if (key == "validation_fraction" || key == "valid_fraction") {
-			result.validation_fraction = std::stod(value);
+			result.validation_fraction = ParseTrainingReal(key, value);
 			result.validation_fraction_set = true;
 		} else if (key == "early_stopping_rounds" || key == "early_stopping") {
-			result.early_stopping_rounds = static_cast<idx_t>(std::stoull(value));
+			result.early_stopping_rounds = ParseTrainingInteger(key, value);
 		} else if (key == "seed" || key == "random_seed") {
-			result.seed = static_cast<uint64_t>(std::stoull(value));
+			result.seed = ParseTrainingInteger(key, value, std::numeric_limits<uint64_t>::max());
 		} else if (key == "n_classes" || key == "num_class" || key == "num_classes") {
-			result.n_classes = static_cast<idx_t>(std::stoull(value));
+			result.n_classes = ParseTrainingInteger(key, value);
 			if (result.n_classes < 2) {
 				throw InvalidInputException("duckboost: n_classes must be >= 2");
 			}
@@ -545,6 +578,9 @@ TrainOptions TrainOptions::FromMap(const unordered_map<string, string> &options)
 	}
 	if (result.n_estimators == 0) {
 		throw InvalidInputException("duckboost: n_estimators must be > 0");
+	}
+	if (result.min_samples_leaf == 0) {
+		throw InvalidInputException("duckboost: min_samples_leaf must be > 0");
 	}
 	if (result.backend == BoostBackend::XGBOOST && (result.growth_policy_set || result.max_leaves_set)) {
 		throw NotImplementedException(
@@ -1554,87 +1590,96 @@ string ExportModelSQL(const BoostModel &model, const string &table_name, const v
 		                            (unsigned long long)required_raw);
 	}
 
-	auto keep_columns_lower = options.keep_columns;
-	StringUtil::Trim(keep_columns_lower);
-	const bool keep_all = StringUtil::Lower(keep_columns_lower) == "*";
-	vector<string> keep_list;
-	if (!options.keep_columns.empty() && !keep_all) {
-		keep_list = StringUtil::Split(options.keep_columns, ',');
-		for (auto &name : keep_list) {
-			StringUtil::Trim(name);
-			if (name.empty()) {
-				throw InvalidInputException("duckboost: keep_columns contains an empty name");
-			}
-			if (name == options.prediction_alias) {
-				throw InvalidInputException("duckboost: keep_columns cannot include prediction alias '%s'",
-				                            options.prediction_alias);
-			}
-			if (StringUtil::StartsWith(name, "__duckboost_")) {
-				throw InvalidInputException("duckboost: keep_columns cannot use reserved prefix __duckboost_");
-			}
-		}
-		for (idx_t i = 0; i < keep_list.size(); i++) {
-			for (idx_t j = i + 1; j < keep_list.size(); j++) {
-				if (keep_list[i] == keep_list[j]) {
-					throw InvalidInputException("duckboost: duplicate keep_columns entry '%s'", keep_list[i]);
-				}
-			}
-		}
-	}
-	if (options.proba) {
-		const idx_t n_proba = model.task == BoostTask::BINARY ? 2 : model.n_classes;
-		for (idx_t c = 0; c < n_proba; c++) {
-			auto proba_name = "proba_" + std::to_string(c);
-			if (proba_name == options.prediction_alias) {
-				throw InvalidInputException("duckboost: prediction alias collides with %s", proba_name);
-			}
-			for (auto &kept : keep_list) {
-				if (kept == proba_name) {
-					throw InvalidInputException("duckboost: keep_columns cannot include '%s'", proba_name);
-				}
+	if (feature_columns.empty()) {
+		// Older models can contain duplicate names (e.g. sanitized dummy levels).
+		// Explicit positional mappings may intentionally use the same column twice.
+		case_insensitive_set_t seen;
+		for (idx_t i = 0; i < required_raw; i++) {
+			if (raw_columns[i].empty() || !seen.insert(raw_columns[i]).second) {
+				throw InvalidInputException("duckboost: ambiguous default feature name '%s'; supply feature_columns "
+				                            "in training order",
+				                            raw_columns[i]);
 			}
 		}
 	}
 
-	auto select_prefix = [&](bool include_star) -> string {
-		if (keep_all && include_star) {
-			return "*, ";
+	auto keep = options.keep_columns;
+	StringUtil::Trim(keep);
+	const bool keep_all = keep == "*";
+	const idx_t n_proba = options.proba ? (model.task == BoostTask::BINARY ? 2 : model.n_classes) : 0;
+	case_insensitive_set_t outputs = {options.prediction_alias};
+	for (idx_t c = 0; c < n_proba; c++) {
+		auto name = "proba_" + std::to_string(c);
+		if (!outputs.insert(name).second) {
+			throw InvalidInputException("duckboost: prediction alias collides with %s", name);
 		}
-		if (keep_list.empty()) {
-			return "";
+	}
+	string passthrough;
+	if (!options.keep_columns.empty() && !keep_all) {
+		for (auto name : StringUtil::Split(options.keep_columns, ',')) {
+			StringUtil::Trim(name);
+			if (name.empty() || !outputs.insert(name).second) {
+				throw InvalidInputException("duckboost: invalid or duplicate keep_columns name '%s'", name);
+			}
+			if (StringUtil::StartsWith(StringUtil::Lower(name), "__duckboost_")) {
+				throw InvalidInputException("duckboost: keep_columns cannot use reserved prefix __duckboost_");
+			}
+			passthrough += QuoteIdent(name) + ", ";
 		}
-		std::ostringstream out;
-		for (auto &name : keep_list) {
-			out << QuoteIdent(name) << ", ";
+	}
+
+	// A wildcard's columns are only known when the exported query is bound.
+	// Carry them in one struct, separate from all generated scores and features.
+	string source_prefix = passthrough;
+	if (keep_all) {
+		source_prefix = "struct_pack(*COLUMNS(*)) AS __duckboost_row, ";
+		passthrough = "__duckboost_row, ";
+	}
+	auto alias = QuoteIdent(keep_all ? "__duckboost_prediction" : options.prediction_alias);
+	auto finish = [&](string sql) -> string {
+		if (!keep_all) {
+			return sql;
 		}
-		return out.str();
+		// struct_concat rejects duplicate fields instead of silently renaming a
+		// new prediction when the input already contains a column with that name.
+		string fields = QuoteIdent(options.prediction_alias) + " := s.__duckboost_prediction";
+		for (idx_t c = 0; c < n_proba; c++) {
+			auto name = "proba_" + std::to_string(c);
+			fields += ", " + name + " := s." + name;
+		}
+		return "SELECT unnest(struct_concat(s.__duckboost_row, struct_pack(" + fields + "))) FROM (" + sql + ") AS s";
 	};
 
 	vector<string> columns = raw_columns;
-	if (columns.size() < model.n_features) {
-		columns.resize(model.n_features);
-	}
-	for (auto &ctr : model.ctr_features) {
-		if (ctr.feature_index >= columns.size()) {
-			columns.resize(ctr.feature_index + 1);
-		}
-		if (columns[ctr.feature_index].empty()) {
-			columns[ctr.feature_index] = "__duckboost_ctr_" + std::to_string(ctr.feature_index);
-		}
-	}
-
 	string from_sql = QuoteIdent(table_name);
 	if (!model.ctr_features.empty()) {
-		std::ostringstream src;
-		src << "(SELECT *";
-		for (auto &ctr : model.ctr_features) {
-			src << ", (" << SqlCtrValueExpr(ctr, raw_columns) << ") AS " << QuoteIdent(columns[ctr.feature_index]);
+		// Project only the inputs under private names so even a source column
+		// named like a synthetic CTR cannot shadow it or leak into the output.
+		if (required_raw > model.n_features) {
+			throw InvalidInputException("duckboost: invalid CTR raw feature count in SQL export");
 		}
-		src << " FROM " << QuoteIdent(table_name) << ") AS " << QuoteIdent("_duckboost_src");
+		columns.resize(model.n_features);
+		std::ostringstream src;
+		src << "(SELECT " << source_prefix;
+		for (idx_t i = 0; i < required_raw; i++) {
+			columns[i] = "__duckboost_feature_" + std::to_string(i);
+			src << QuoteIdent(raw_columns[i]) << " AS " << QuoteIdent(columns[i]) << ", ";
+		}
+		for (idx_t i = 0; i < model.ctr_features.size(); i++) {
+			auto &ctr = model.ctr_features[i];
+			if (ctr.feature_index < required_raw || ctr.feature_index >= columns.size()) {
+				throw InvalidInputException("duckboost: invalid CTR feature index in SQL export");
+			}
+			columns[ctr.feature_index] = "__duckboost_ctr_" + std::to_string(ctr.feature_index);
+			if (i > 0) {
+				src << ", ";
+			}
+			src << "(" << SqlCtrValueExpr(ctr, raw_columns) << ") AS " << QuoteIdent(columns[ctr.feature_index]);
+		}
+		src << " FROM " << from_sql << ") AS " << QuoteIdent("_duckboost_src");
 		from_sql = src.str();
+		source_prefix = passthrough;
 	}
-
-	auto alias = QuoteIdent(options.prediction_alias);
 
 	if (model.task == BoostTask::MULTICLASS) {
 		if (model.n_classes < 2 || model.trees.size() % model.n_classes != 0) {
@@ -1642,7 +1687,7 @@ string ExportModelSQL(const BoostModel &model, const string &table_name, const v
 		}
 		const idx_t n_rounds = model.trees.size() / model.n_classes;
 		std::ostringstream inner;
-		inner << "SELECT " << select_prefix(true);
+		inner << "SELECT " << source_prefix;
 		vector<string> score_names;
 		for (idx_t c = 0; c < model.n_classes; c++) {
 			if (c > 0) {
@@ -1671,22 +1716,8 @@ string ExportModelSQL(const BoostModel &model, const string &table_name, const v
 			argmax = "CASE WHEN " + cond + " THEN " + std::to_string(c) + " ELSE " + argmax + " END";
 		}
 
-		std::ostringstream outer_keep_sql;
-		if (keep_all) {
-			outer_keep_sql << "* EXCLUDE (";
-			for (idx_t c = 0; c < score_names.size(); c++) {
-				if (c > 0) {
-					outer_keep_sql << ", ";
-				}
-				outer_keep_sql << QuoteIdent(score_names[c]);
-			}
-			outer_keep_sql << "), ";
-		} else {
-			outer_keep_sql << select_prefix(false);
-		}
-
 		std::ostringstream result;
-		result << "SELECT " << outer_keep_sql.str() << "(" << argmax << ") AS " << alias;
+		result << "SELECT " << passthrough << "(" << argmax << ") AS " << alias;
 		if (options.proba) {
 			string max_expr = QuoteIdent(score_names[0]);
 			for (idx_t c = 1; c < score_names.size(); c++) {
@@ -1705,7 +1736,7 @@ string ExportModelSQL(const BoostModel &model, const string &table_name, const v
 			}
 		}
 		result << " FROM (" << inner.str() << ") AS " << QuoteIdent("_duckboost_scores");
-		return result.str();
+		return finish(result.str());
 	}
 
 	auto emit_binary_proba = [&](std::ostringstream &result, const string &prob_expr) {
@@ -1720,25 +1751,20 @@ string ExportModelSQL(const BoostModel &model, const string &table_name, const v
 		}
 		std::ostringstream result;
 		if (options.proba) {
-			// Keep a whole source row in its own namespace, even when it has a column
-			// named like our temporary probability. The tree expression occurs once.
+			// Evaluate the tree expression once for both class probabilities.
 			auto probability = QuoteIdent("__duckboost_probability");
-			result << "SELECT " << (keep_all ? "__duckboost_row.*, " : select_prefix(false)) << probability << " AS "
-			       << alias;
+			result << "SELECT " << passthrough << probability << " AS " << alias;
 			emit_binary_proba(result, probability);
-			result << " FROM (SELECT "
-			       << (keep_all ? "struct_pack(*COLUMNS(__duckboost_src.*)) AS __duckboost_row, "
-			                    : select_prefix(false))
-			       << "(" << expr << ") AS " << probability << " FROM (SELECT * FROM " << from_sql
-			       << ") AS __duckboost_src) AS __duckboost_score";
+			result << " FROM (SELECT " << source_prefix << "(" << expr << ") AS " << probability
+			       << " FROM (SELECT * FROM " << from_sql << ") AS __duckboost_src) AS __duckboost_score";
 		} else {
-			result << "SELECT " << select_prefix(true) << "(" << expr << ") AS " << alias << " FROM " << from_sql;
+			result << "SELECT " << source_prefix << "(" << expr << ") AS " << alias << " FROM " << from_sql;
 		}
-		return result.str();
+		return finish(result.str());
 	}
 
 	std::ostringstream inner;
-	inner << "SELECT " << select_prefix(true);
+	inner << "SELECT " << source_prefix;
 	vector<string> tree_names;
 	for (idx_t t = 0; t < model.trees.size(); t++) {
 		if (t > 0) {
@@ -1764,30 +1790,13 @@ string ExportModelSQL(const BoostModel &model, const string &table_name, const v
 		pred_expr = "1.0 / (1.0 + EXP(-(" + sum_expr + ")))";
 	}
 
-	std::ostringstream outer_keep_sql;
-	if (keep_all) {
-		outer_keep_sql << "* EXCLUDE (";
-		for (idx_t t = 0; t < tree_names.size(); t++) {
-			if (t > 0) {
-				outer_keep_sql << ", ";
-			}
-			outer_keep_sql << QuoteIdent(tree_names[t]);
-		}
-		if (!tree_names.empty()) {
-			outer_keep_sql << ", ";
-		}
-		outer_keep_sql << QuoteIdent("__duckboost_base") << "), ";
-	} else {
-		outer_keep_sql << select_prefix(false);
-	}
-
 	std::ostringstream result;
-	result << "SELECT " << outer_keep_sql.str() << "(" << pred_expr << ") AS " << alias;
+	result << "SELECT " << passthrough << "(" << pred_expr << ") AS " << alias;
 	if (options.proba) {
 		emit_binary_proba(result, pred_expr);
 	}
 	result << " FROM (" << inner.str() << ") AS " << QuoteIdent("_duckboost_trees");
-	return result.str();
+	return finish(result.str());
 }
 
 } // namespace duckboost

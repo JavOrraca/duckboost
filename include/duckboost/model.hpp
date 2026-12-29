@@ -134,6 +134,9 @@ struct BoostModel {
 	vector<double> PredictProba(const vector<double> &features) const;
 };
 
+//! Parse a complete, finite real option, including individual class weights.
+double ParseTrainingReal(const string &key, const string &value);
+
 struct TrainOptions {
 	//! Shared DuckDB scheduler of the calling aggregate; standalone fits run serially.
 	TaskScheduler *scheduler = nullptr;
@@ -257,6 +260,8 @@ BoostModel TrainModel(const vector<double> &y, const vector<vector<double>> &x, 
 //! weights empty ⇒ unit weights. is_validation empty ⇒ optional random hold-out via options.
 BoostModel TrainModel(const vector<double> &y, const vector<vector<double>> &x, const TrainOptions &options,
                       const vector<double> &weights = {}, const vector<bool> &is_validation = {});
+double EvaluateClassificationRow(const BoostModel &model, double y, const vector<double> &features,
+                                 const string &metric);
 double EvaluateModel(const BoostModel &model, const vector<double> &y, const vector<vector<double>> &x,
                      const EvalOptions &options);
 //! Raw score expression for a single-output ensemble over already prepared feature columns.

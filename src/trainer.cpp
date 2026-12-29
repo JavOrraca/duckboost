@@ -54,6 +54,12 @@ struct FeatureBinning {
 	//! Upper bounds of bins 0 .. n-2; bin n-1 is everything above the last bound.
 	vector<double> thresholds;
 	bool categorical = false;
+	//! Even one observed value needs a present bin and a missing bin.
+	bool has_missing = false;
+
+	bool NeedsHistogram() const {
+		return !thresholds.empty() || has_missing;
+	}
 };
 
 using BinColumn = std::variant<vector<uint8_t>, vector<uint16_t>, vector<uint32_t>, vector<uint64_t>>;
@@ -182,6 +188,7 @@ vector<FeatureBinning> BuildFeatureBinnings(const vector<vector<double>> &x, con
 		}
 		std::sort(values.begin(), values.end());
 		binnings[f].thresholds = CandidateThresholds(values, max_bins);
+		binnings[f].has_missing = !values.empty() && values.size() < rows.size();
 	}
 	return binnings;
 }
@@ -206,7 +213,7 @@ vector<BinColumn> AssignFeatureBins(const vector<vector<double>> &x, const vecto
 	vector<BinColumn> columns(binnings.size());
 	for (idx_t f = 0; f < binnings.size(); f++) {
 		const auto &thresholds = binnings[f].thresholds;
-		if (thresholds.empty()) {
+		if (!binnings[f].NeedsHistogram()) {
 			continue;
 		}
 		// IDs 0..thresholds.size() are present bins. The last ID is reserved for missing.
@@ -230,6 +237,18 @@ struct HistogramEntry {
 };
 
 using Histograms = vector<vector<HistogramEntry>>;
+
+//! With a positive weight floor, parent - prefix can round a child across the
+//! boundary in either direction. Sum present bins from the other end instead.
+vector<GradStat> PresentSuffix(const vector<HistogramEntry> &hist) {
+	vector<GradStat> suffix(hist.size() - 1);
+	GradStat tail;
+	for (idx_t i = suffix.size(); i > 0; --i) {
+		tail.Add(hist[i - 1].stat);
+		suffix[i - 1] = tail;
+	}
+	return suffix;
+}
 
 //! Each task owns a disjoint range of feature positions. The caller participates in the scheduler.
 class FeatureBlockTask : public BaseExecutorTask {
@@ -285,7 +304,7 @@ struct TreeHistograms {
 		ScanFeatures(rows.size(), [&](idx_t i) {
 			const auto f = features[i];
 			const auto &thresholds = binnings[f].thresholds;
-			if (thresholds.empty()) {
+			if (!binnings[f].NeedsHistogram()) {
 				return;
 			}
 			auto &hist = result[f];
@@ -305,6 +324,12 @@ struct TreeHistograms {
 
 	void Children(Histograms parent, const vector<idx_t> &left_rows, const vector<idx_t> &right_rows, Histograms &left,
 	              Histograms &right) const {
+		// Sibling subtraction has the same cancellation risk as subtracting a bin prefix.
+		if (options.min_child_weight > 0) {
+			left = Build(left_rows);
+			right = Build(right_rows);
+			return;
+		}
 		const bool scan_left = left_rows.size() <= right_rows.size();
 		auto &small = scan_left ? left : right;
 		auto &large = scan_left ? right : left;
@@ -326,7 +351,7 @@ bool ChildFeasible(const GradStat &stat, idx_t row_count, const TrainOptions &op
 
 void ConsiderSplit(SplitCandidate &best, idx_t feature, double threshold, SplitCompare compare, bool default_left,
                    const GradStat &left, const GradStat &right, const GradStat &parent, idx_t left_rows,
-                   idx_t right_rows, const TrainOptions &options, const vector<double> &categories = {}) {
+                   idx_t right_rows, const TrainOptions &options) {
 	if (!ChildFeasible(left, left_rows, options) || !ChildFeasible(right, right_rows, options)) {
 		return;
 	}
@@ -337,37 +362,26 @@ void ConsiderSplit(SplitCandidate &best, idx_t feature, double threshold, SplitC
 		best.threshold = threshold;
 		best.compare = compare;
 		best.default_left = default_left;
-		best.categories = categories;
+		best.categories.clear();
 	}
 }
 
-void ConsiderCategoricalPartition(SplitCandidate &best, idx_t feature, const vector<double> &right_categories,
-                                  const GradStat &matching, idx_t matching_count, const GradStat &missing_stat,
-                                  idx_t missing_count, idx_t present_count, const GradStat &parent,
-                                  const TrainOptions &options) {
-	if (right_categories.empty() || matching_count == 0 || matching_count >= present_count) {
-		return;
+//! An empty IN set matches no observed value. Only NULL/NaN follow the right branch.
+//! This represents missingness exactly using the existing v2 model and SQL semantics.
+void ConsiderMissingSplit(SplitCandidate &best, idx_t feature, const GradStat &present, const GradStat &missing,
+                          idx_t missing_count, idx_t present_count, const GradStat &parent,
+                          const TrainOptions &options) {
+	if (missing_count && present_count) {
+		ConsiderSplit(best, feature, 0, SplitCompare::IN, false, present, missing, parent, present_count, missing_count,
+		              options);
 	}
-	auto rest = parent.Without(matching).Without(missing_stat);
-	auto rest_count = present_count - matching_count;
-	SplitCompare compare = right_categories.size() == 1 ? SplitCompare::EQUAL : SplitCompare::IN;
-	double threshold = right_categories.size() == 1 ? right_categories[0] : 0;
-	vector<double> categories = right_categories.size() == 1 ? vector<double> {} : right_categories;
-
-	GradStat left_m = rest;
-	left_m.Add(missing_stat);
-	ConsiderSplit(best, feature, threshold, compare, true, left_m, matching, parent, rest_count + missing_count,
-	              matching_count, options, categories);
-	GradStat right_m = matching;
-	right_m.Add(missing_stat);
-	ConsiderSplit(best, feature, threshold, compare, false, rest, right_m, parent, rest_count,
-	              matching_count + missing_count, options, categories);
 }
 
 //! Order categories by local target statistic (g/h) and scan contiguous partitions — CatBoost/LightGBM style.
 void FindBestCategoricalSplit(SplitCandidate &best, idx_t feature, const vector<vector<double>> &x,
                               const vector<double> &gradients, const vector<double> &hessians,
-                              const vector<idx_t> &rows, const GradStat &parent, const TrainOptions &options) {
+                              const vector<idx_t> &rows, const GradStat &parent, const TrainOptions &options,
+                              bool include_missing_split = true) {
 	struct CatStat {
 		double category = 0;
 		GradStat stat;
@@ -391,6 +405,10 @@ void FindBestCategoricalSplit(SplitCandidate &best, idx_t feature, const vector<
 		present_count++;
 	}
 	if (by_category.size() < 2) {
+		if (include_missing_split && present_count) {
+			ConsiderMissingSplit(best, feature, by_category.begin()->second.stat, missing_stat, missing_count,
+			                     present_count, parent, options);
+		}
 		return;
 	}
 	vector<CatStat> ordered;
@@ -407,48 +425,73 @@ void FindBestCategoricalSplit(SplitCandidate &best, idx_t feature, const vector<
 		return a.category < b.category;
 	});
 
+	// Accumulate both directions once. Subtracting a large prefix from the total
+	// would lose precision for small suffixes. Build membership only for the winner.
+	vector<GradStat> suffix(ordered.size());
+	GradStat tail;
+	for (idx_t i = ordered.size(); i > 0; --i) {
+		tail.Add(ordered[i - 1].stat);
+		suffix[i - 1] = tail;
+	}
 	GradStat prefix;
 	idx_t prefix_count = 0;
-	vector<double> prefix_categories;
-	prefix_categories.reserve(ordered.size());
-	for (idx_t i = 0; i + 1 < ordered.size(); i++) {
-		prefix.Add(ordered[i].stat);
-		prefix_count += ordered[i].count;
-		prefix_categories.push_back(ordered[i].category);
-		auto suffix_count = present_count - prefix_count;
-		// Prefer emitting the smaller membership set on the right (match → right).
-		if (prefix_count <= suffix_count) {
-			auto cats = prefix_categories;
-			std::sort(cats.begin(), cats.end());
-			ConsiderCategoricalPartition(best, feature, cats, prefix, prefix_count, missing_stat, missing_count,
-			                             present_count, parent, options);
-		} else {
-			vector<double> suffix_categories;
-			suffix_categories.reserve(ordered.size() - i - 1);
-			GradStat suffix;
-			for (idx_t j = i + 1; j < ordered.size(); j++) {
-				suffix_categories.push_back(ordered[j].category);
-				suffix.Add(ordered[j].stat);
-			}
-			std::sort(suffix_categories.begin(), suffix_categories.end());
-			ConsiderCategoricalPartition(best, feature, suffix_categories, suffix, suffix_count, missing_stat,
-			                             missing_count, present_count, parent, options);
+	idx_t begin = 0, end = 0;
+	for (idx_t cut = 1; cut < ordered.size(); cut++) {
+		prefix.Add(ordered[cut - 1].stat);
+		prefix_count += ordered[cut - 1].count;
+		// Retain the original orientation and tie break by observation count.
+		const bool use_prefix = prefix_count <= present_count - prefix_count;
+		const auto &matching = use_prefix ? prefix : suffix[cut];
+		const auto matching_count = use_prefix ? prefix_count : present_count - prefix_count;
+		// Keep the default gain calculation's rounding and tie breaks. A positive
+		// minimum requires direct sums for both children, as in the numeric scan.
+		const auto rest = options.min_child_weight > 0 ? (use_prefix ? suffix[cut] : prefix)
+		                                               : parent.Without(matching).Without(missing_stat);
+		const auto rest_count = present_count - matching_count;
+		const auto previous_gain = best.gain;
+		GradStat left_m = rest;
+		left_m.Add(missing_stat);
+		ConsiderSplit(best, feature, 0, SplitCompare::IN, true, left_m, matching, parent, rest_count + missing_count,
+		              matching_count, options);
+		GradStat right_m = matching;
+		right_m.Add(missing_stat);
+		ConsiderSplit(best, feature, 0, SplitCompare::IN, false, rest, right_m, parent, rest_count,
+		              matching_count + missing_count, options);
+		if (best.gain > previous_gain) {
+			begin = use_prefix ? 0 : cut;
+			end = use_prefix ? cut : ordered.size();
 		}
+	}
+	const auto partition_gain = best.gain;
+	if (include_missing_split) {
+		ConsiderMissingSplit(best, feature, suffix.front(), missing_stat, missing_count, present_count, parent,
+		                     options);
+	}
+	if (best.gain > partition_gain || begin == end) {
+		return;
+	}
+	if (end - begin == 1) {
+		best.compare = SplitCompare::EQUAL;
+		best.threshold = ordered[begin].category;
+	} else {
+		best.categories.reserve(end - begin);
+		for (idx_t i = begin; i < end; i++) {
+			best.categories.push_back(ordered[i].category);
+		}
+		std::sort(best.categories.begin(), best.categories.end());
 	}
 }
 
 void FindBestHistogramSplit(SplitCandidate &best, idx_t feature, const vector<HistogramEntry> &hist,
                             const vector<double> &thresholds, idx_t row_count, const GradStat &parent,
                             const TrainOptions &options) {
-	if (thresholds.empty()) {
+	if (hist.empty()) {
 		return;
 	}
 	const auto &missing_stat = hist.back().stat;
 	const auto missing_count = hist.back().count;
 	const auto present_count = row_count - missing_count;
-	if (present_count < 2) {
-		return;
-	}
+	const auto suffix = options.min_child_weight > 0 ? PresentSuffix(hist) : vector<GradStat> {};
 	GradStat left_present;
 	idx_t left_count = 0;
 	for (idx_t b = 0; b < thresholds.size(); b++) {
@@ -458,7 +501,7 @@ void FindBestHistogramSplit(SplitCandidate &best, idx_t feature, const vector<Hi
 		if (left_count == 0 || right_count == 0) {
 			continue;
 		}
-		auto right_present = parent.Without(left_present).Without(missing_stat);
+		auto right_present = suffix.empty() ? parent.Without(left_present).Without(missing_stat) : suffix[b + 1];
 		auto threshold = thresholds[b];
 		GradStat left_m = left_present;
 		left_m.Add(missing_stat);
@@ -469,6 +512,8 @@ void FindBestHistogramSplit(SplitCandidate &best, idx_t feature, const vector<Hi
 		ConsiderSplit(best, feature, threshold, SplitCompare::LESS, false, left_present, right_m, parent, left_count,
 		              right_count + missing_count, options);
 	}
+	ConsiderMissingSplit(best, feature, suffix.empty() ? parent.Without(missing_stat) : suffix.front(), missing_stat,
+	                     missing_count, present_count, parent, options);
 }
 
 SplitCandidate FindBestSplit(const vector<vector<double>> &x, const TreeHistograms &tree_hists,
@@ -538,9 +583,8 @@ void PartitionRows(const vector<vector<double>> &x, const vector<idx_t> &rows, c
 }
 
 idx_t GrowDepthwise(BoostTree &tree, const vector<vector<double>> &x, const TreeHistograms &builder,
-                    Histograms histograms, const vector<idx_t> &rows, idx_t depth) {
+                    Histograms histograms, const vector<idx_t> &rows, const GradStat &parent, idx_t depth) {
 	const auto &options = builder.options;
-	auto parent = SumStats(builder.gradients, builder.hessians, rows);
 	if (depth >= options.max_depth || rows.size() < 2 * options.min_samples_leaf) {
 		return BuildLeaf(tree, LeafWeight(parent, options));
 	}
@@ -551,7 +595,11 @@ idx_t GrowDepthwise(BoostTree &tree, const vector<vector<double>> &x, const Tree
 	vector<idx_t> left_rows;
 	vector<idx_t> right_rows;
 	PartitionRows(x, rows, split, left_rows, right_rows);
-	if (left_rows.empty() || right_rows.empty()) {
+	// Check the actual partitions too. Histogram sums can group terms differently.
+	auto left_stat = SumStats(builder.gradients, builder.hessians, left_rows);
+	auto right_stat = SumStats(builder.gradients, builder.hessians, right_rows);
+	if (!ChildFeasible(left_stat, left_rows.size(), options) ||
+	    !ChildFeasible(right_stat, right_rows.size(), options)) {
 		return BuildLeaf(tree, LeafWeight(parent, options));
 	}
 
@@ -563,8 +611,9 @@ idx_t GrowDepthwise(BoostTree &tree, const vector<vector<double>> &x, const Tree
 	    MaxValue(left_rows.size(), right_rows.size()) >= 2 * options.min_samples_leaf) {
 		builder.Children(std::move(histograms), left_rows, right_rows, left_hist, right_hist);
 	}
-	tree.nodes[node_idx].left = GrowDepthwise(tree, x, builder, std::move(left_hist), left_rows, depth + 1);
-	tree.nodes[node_idx].right = GrowDepthwise(tree, x, builder, std::move(right_hist), right_rows, depth + 1);
+	tree.nodes[node_idx].left = GrowDepthwise(tree, x, builder, std::move(left_hist), left_rows, left_stat, depth + 1);
+	tree.nodes[node_idx].right =
+	    GrowDepthwise(tree, x, builder, std::move(right_hist), right_rows, right_stat, depth + 1);
 	return node_idx;
 }
 
@@ -621,13 +670,14 @@ void GrowLossguide(BoostTree &tree, const vector<vector<double>> &x, const TreeH
 		vector<idx_t> left_rows;
 		vector<idx_t> right_rows;
 		PartitionRows(x, candidate.rows, candidate.split, left_rows, right_rows);
-		if (left_rows.empty() || right_rows.empty()) {
-			continue;
-		}
 
 		auto parent = SumStats(gradients, hessians, candidate.rows);
 		auto left_stat = SumStats(gradients, hessians, left_rows);
 		auto right_stat = SumStats(gradients, hessians, right_rows);
+		if (!ChildFeasible(left_stat, left_rows.size(), options) ||
+		    !ChildFeasible(right_stat, right_rows.size(), options)) {
+			continue;
+		}
 		auto left_idx = BuildLeaf(tree, LeafWeight(left_stat, options));
 		auto right_idx = BuildLeaf(tree, LeafWeight(right_stat, options));
 
@@ -650,35 +700,24 @@ void GrowLossguide(BoostTree &tree, const vector<vector<double>> &x, const TreeH
 	}
 }
 
-double LeafSplitGain(const vector<vector<double>> &x, const vector<double> &gradients, const vector<double> &hessians,
-                     const vector<idx_t> &rows, const SplitCandidate &split, const TrainOptions &options) {
-	if (rows.size() < 2 * options.min_samples_leaf) {
+//! A shared split may leave an entire parent on one side (no contribution).
+//! A split creating an undersized nonempty child disqualifies the whole candidate.
+double ObliviousLeafGain(const GradStat &parent, const GradStat &left, const GradStat &right, idx_t left_count,
+                         idx_t right_count, const TrainOptions &options) {
+	if (!left_count || !right_count) {
 		return 0;
 	}
-	vector<idx_t> left_rows;
-	vector<idx_t> right_rows;
-	PartitionRows(x, rows, split, left_rows, right_rows);
-	if (left_rows.empty() || right_rows.empty()) {
-		return 0;
-	}
-	auto parent = SumStats(gradients, hessians, rows);
-	auto left = SumStats(gradients, hessians, left_rows);
-	auto right = SumStats(gradients, hessians, right_rows);
-	if (!ChildFeasible(left, left_rows.size(), options) || !ChildFeasible(right, right_rows.size(), options)) {
-		return 0;
+	if (!ChildFeasible(left, left_count, options) || !ChildFeasible(right, right_count, options)) {
+		return -std::numeric_limits<double>::infinity();
 	}
 	auto gain = SplitGain(left, right, parent, options);
 	return std::isfinite(gain) && gain > 0 ? gain : 0;
 }
 
-//! Positive split gain contributed by one leaf of a symmetric tree.
 double ObliviousHistogramLeafGain(const GradStat &parent, const HistogramEntry &missing, const GradStat &left_present,
-                                  idx_t left_count, idx_t right_count, bool default_left, const TrainOptions &options) {
-	if (left_count == 0 || right_count == 0) {
-		return 0;
-	}
+                                  GradStat right, idx_t left_count, idx_t right_count, bool default_left,
+                                  const TrainOptions &options) {
 	auto left = left_present;
-	auto right = parent.Without(left_present).Without(missing.stat);
 	if (default_left) {
 		left.Add(missing.stat);
 		left_count += missing.count;
@@ -686,11 +725,7 @@ double ObliviousHistogramLeafGain(const GradStat &parent, const HistogramEntry &
 		right.Add(missing.stat);
 		right_count += missing.count;
 	}
-	if (!ChildFeasible(left, left_count, options) || !ChildFeasible(right, right_count, options)) {
-		return 0;
-	}
-	auto gain = SplitGain(left, right, parent, options);
-	return std::isfinite(gain) && gain > 0 ? gain : 0;
+	return ObliviousLeafGain(parent, left, right, left_count, right_count, options);
 }
 
 //! CatBoost-style symmetric trees: one shared (feature, threshold) per depth level.
@@ -722,10 +757,16 @@ void GrowOblivious(BoostTree &tree, const vector<vector<double>> &x, const TreeH
 				continue;
 			}
 			auto &thresholds = binnings[f].thresholds;
-			if (thresholds.empty()) {
+			if (!binnings[f].NeedsHistogram()) {
 				continue;
 			}
 			vector<HistogramEntry> prefix(level_rows.size());
+			vector<vector<GradStat>> suffix;
+			if (options.min_child_weight > 0) {
+				for (const auto &hist : level_hist) {
+					suffix.push_back(PresentSuffix(hist[f]));
+				}
+			}
 			for (idx_t b = 0; b < thresholds.size(); b++) {
 				for (idx_t i = 0; i < level_rows.size(); i++) {
 					const auto &bin = level_hist[i][f][b];
@@ -737,8 +778,10 @@ void GrowOblivious(BoostTree &tree, const vector<vector<double>> &x, const TreeH
 					for (idx_t i = 0; i < level_rows.size(); i++) {
 						const auto &missing = level_hist[i][f].back();
 						const auto right_count = level_rows[i].size() - missing.count - prefix[i].count;
-						total += ObliviousHistogramLeafGain(level_stats[i], missing, prefix[i].stat, prefix[i].count,
-						                                    right_count, default_left, options);
+						const auto right = suffix.empty() ? level_stats[i].Without(prefix[i].stat).Without(missing.stat)
+						                                  : suffix[i][b + 1];
+						total += ObliviousHistogramLeafGain(level_stats[i], missing, prefix[i].stat, right,
+						                                    prefix[i].count, right_count, default_left, options);
 					}
 					if (total > 0 && total > best_total) {
 						best_total = total;
@@ -749,6 +792,23 @@ void GrowOblivious(BoostTree &tree, const vector<vector<double>> &x, const TreeH
 						best.categories.clear();
 						best.gain = total;
 					}
+				}
+			}
+			if (binnings[f].has_missing) {
+				double total = 0;
+				for (idx_t i = 0; i < level_rows.size(); i++) {
+					const auto &missing = level_hist[i][f].back();
+					const auto present = suffix.empty() ? level_stats[i].Without(missing.stat) : suffix[i].front();
+					total += ObliviousLeafGain(level_stats[i], present, missing.stat,
+					                           level_rows[i].size() - missing.count, missing.count, options);
+				}
+				if (total > 0 && total > best_total) {
+					best_total = total;
+					best = SplitCandidate {};
+					best.feature = f;
+					best.compare = SplitCompare::IN;
+					best.default_left = false;
+					best.gain = total;
 				}
 			}
 		}
@@ -766,24 +826,34 @@ void GrowOblivious(BoostTree &tree, const vector<vector<double>> &x, const TreeH
 				continue;
 			}
 			auto parent = SumStats(gradients, hessians, pooled);
-			SplitCandidate local;
-			FindBestCategoricalSplit(local, f, x, gradients, hessians, pooled, parent, options);
-			if (!std::isfinite(local.gain) || local.gain <= 0) {
-				continue;
-			}
-			double total = 0;
-			bool any = false;
-			for (auto &leaf_rows : level_rows) {
-				auto gain = LeafSplitGain(x, gradients, hessians, leaf_rows, local, options);
-				if (gain > 0) {
-					any = true;
-					total += gain;
+			vector<idx_t> left, right;
+			auto consider = [&](const SplitCandidate &candidate) {
+				double total = 0;
+				for (idx_t i = 0; i < level_rows.size(); i++) {
+					PartitionRows(x, level_rows[i], candidate, left, right);
+					total +=
+					    ObliviousLeafGain(level_stats[i], SumStats(gradients, hessians, left),
+					                      SumStats(gradients, hessians, right), left.size(), right.size(), options);
 				}
+				if (total > 0 && total > best_total) {
+					best_total = total;
+					best = candidate;
+					best.gain = total;
+				}
+			};
+			SplitCandidate local;
+			FindBestCategoricalSplit(local, f, x, gradients, hessians, pooled, parent, options, false);
+			if (std::isfinite(local.gain) && local.gain > 0) {
+				consider(local);
 			}
-			if (any && total > best_total) {
-				best_total = total;
-				best = local;
-				best.gain = total;
+			// The pooled category winner can be illegal in one parent. Score
+			// missingness independently on the actual leaves at this level.
+			if (std::any_of(pooled.begin(), pooled.end(), [&](idx_t row) { return IsMissing(x[row][f]); })) {
+				SplitCandidate missing;
+				missing.feature = f;
+				missing.compare = SplitCompare::IN;
+				missing.default_left = false;
+				consider(missing);
 			}
 		}
 
@@ -791,36 +861,43 @@ void GrowOblivious(BoostTree &tree, const vector<vector<double>> &x, const TreeH
 			break;
 		}
 
-		vector<vector<idx_t>> next_rows;
+		// Validate the entire level against the actual row sums before replacing
+		// any parent. Otherwise a rounding difference could leave a partial tree.
+		vector<vector<idx_t>> next_rows(level_rows.size() * 2);
 		vector<idx_t> next_nodes;
 		vector<Histograms> next_hist;
 		vector<GradStat> next_stats;
-		next_rows.reserve(level_rows.size() * 2);
+		next_stats.reserve(next_rows.size());
+		for (idx_t i = 0; i < level_rows.size(); i++) {
+			PartitionRows(x, level_rows[i], best, next_rows[2 * i], next_rows[2 * i + 1]);
+		}
+		for (const auto &child_rows : next_rows) {
+			auto child = SumStats(gradients, hessians, child_rows);
+			if (!child_rows.empty() && !ChildFeasible(child, child_rows.size(), options)) {
+				return;
+			}
+			next_stats.push_back(child);
+		}
 		next_nodes.reserve(level_nodes.size() * 2);
 		for (idx_t i = 0; i < level_nodes.size(); i++) {
-			vector<idx_t> left_rows;
-			vector<idx_t> right_rows;
-			PartitionRows(x, level_rows[i], best, left_rows, right_rows);
+			const auto &left_rows = next_rows[2 * i];
+			const auto &right_rows = next_rows[2 * i + 1];
 			auto parent = level_stats[i];
-			auto left_stat = SumStats(gradients, hessians, left_rows);
-			auto right_stat = SumStats(gradients, hessians, right_rows);
+			const auto &left_stat = next_stats[2 * i];
+			const auto &right_stat = next_stats[2 * i + 1];
 			if (depth + 1 < options.max_depth) {
 				Histograms left_hist, right_hist;
 				builder.Children(std::move(level_hist[i]), left_rows, right_rows, left_hist, right_hist);
 				next_hist.push_back(std::move(left_hist));
 				next_hist.push_back(std::move(right_hist));
-				next_stats.push_back(left_stat);
-				next_stats.push_back(right_stat);
 			}
 			auto left_idx = BuildLeaf(tree, LeafWeight(left_rows.empty() ? parent : left_stat, options));
 			auto right_idx = BuildLeaf(tree, LeafWeight(right_rows.empty() ? parent : right_stat, options));
 			auto node = MakeSplitNode(best, parent);
-			node.gain = LeafSplitGain(x, gradients, hessians, level_rows[i], best, options);
+			node.gain = ObliviousLeafGain(parent, left_stat, right_stat, left_rows.size(), right_rows.size(), options);
 			node.left = left_idx;
 			node.right = right_idx;
 			tree.nodes[level_nodes[i]] = node;
-			next_rows.push_back(std::move(left_rows));
-			next_rows.push_back(std::move(right_rows));
 			next_nodes.push_back(left_idx);
 			next_nodes.push_back(right_idx);
 		}
@@ -840,7 +917,7 @@ void GrowTree(BoostTree &tree, const vector<vector<double>> &x, const vector<Bin
 	} else if (options.growth_policy == GrowthPolicy::OBLIVIOUS) {
 		GrowOblivious(tree, x, builder, rows);
 	} else {
-		GrowDepthwise(tree, x, builder, builder.Build(rows), rows, 0);
+		GrowDepthwise(tree, x, builder, builder.Build(rows), rows, SumStats(gradients, hessians, rows), 0);
 	}
 }
 
@@ -940,7 +1017,7 @@ void ApplyClassWeights(vector<double> &weights, const vector<double> &y, const T
 		}
 		for (idx_t c = 0; c < n_classes; c++) {
 			StringUtil::Trim(parts[c]);
-			multipliers[c] = std::stod(parts[c]);
+			multipliers[c] = ParseTrainingReal("class_weight", parts[c]);
 			if (!(multipliers[c] >= 0) || !std::isfinite(multipliers[c])) {
 				throw InvalidInputException("duckboost: class_weight values must be finite and >= 0");
 			}
@@ -1390,6 +1467,10 @@ idx_t ResolveClassCount(const vector<double> &y, const TrainOptions &options, co
 			    "duckboost: multiclass labels must be integer class indices 0, 1, ..., n_classes - 1 (got %s)",
 			    std::to_string(v));
 		}
+		// Bound the inferred class count before converting a double to an index.
+		if (v >= std::numeric_limits<int32_t>::max()) {
+			throw InvalidInputException("duckboost: multiclass label %g exceeds the supported class range", v);
+		}
 	}
 	for (auto row : train_rows) {
 		max_label = std::max(max_label, y[row]);
@@ -1524,45 +1605,15 @@ idx_t ClassificationLabel(const BoostModel &model, double y, idx_t n_classes, co
 	if (!std::isfinite(y) || y < 0 || y != std::floor(y)) {
 		throw InvalidInputException("duckboost: %s expects non-negative integer class labels", metric);
 	}
-	auto label = static_cast<idx_t>(y);
+	// Check the upper bound before converting, including for very large finite labels.
 	if (model.task == BoostTask::BINARY) {
-		if (label > 1) {
+		if (y > 1) {
 			throw InvalidInputException("duckboost: binary %s expects labels 0 or 1", metric);
 		}
-		return label;
-	}
-	if (label >= n_classes) {
+	} else if (y >= static_cast<double>(n_classes)) {
 		throw InvalidInputException("duckboost: multiclass label out of range during %s", metric);
 	}
-	return label;
-}
-
-double RowBrierScore(const BoostModel &model, double y, const vector<double> &features) {
-	RequireClassification(model, "brier_score");
-	auto proba = model.PredictProba(features);
-	if (model.task == BoostTask::BINARY) {
-		auto label = ClassificationLabel(model, y, 2, "brier_score");
-		auto p = proba.size() >= 2 ? proba[1] : model.Predict(features);
-		auto err = static_cast<double>(label) - p;
-		return err * err;
-	}
-	auto label = ClassificationLabel(model, y, proba.size(), "brier_score");
-	double loss = 0;
-	for (idx_t c = 0; c < proba.size(); c++) {
-		auto target = c == label ? 1.0 : 0.0;
-		auto err = target - proba[c];
-		loss += err * err;
-	}
-	return loss;
-}
-
-double EvaluateBrierScore(const BoostModel &model, const vector<double> &y, const vector<vector<double>> &x) {
-	RequireClassification(model, "brier_score");
-	double loss = 0;
-	for (idx_t i = 0; i < y.size(); i++) {
-		loss += RowBrierScore(model, y[i], x[i]);
-	}
-	return loss / static_cast<double>(y.size());
+	return static_cast<idx_t>(y);
 }
 
 double EvaluateRocAucOvr(const BoostModel &model, const vector<double> &y, const vector<vector<double>> &x) {
@@ -1684,6 +1735,41 @@ string NormalizeEvalMetric(const string &metric) {
 
 } // namespace
 
+double EvaluateClassificationRow(const BoostModel &model, double y, const vector<double> &features,
+                                 const string &metric) {
+	RequireClassification(model, metric);
+	auto label = ClassificationLabel(model, y, model.n_classes, metric);
+	if (metric == "accuracy") {
+		auto prediction = model.Predict(features);
+		if (model.task == BoostTask::BINARY) {
+			prediction = prediction >= 0.5 ? 1.0 : 0.0;
+		}
+		return prediction == y ? 1.0 : 0.0;
+	}
+	if (model.task == BoostTask::BINARY) {
+		auto p = model.Predict(features);
+		if (metric == "logloss") {
+			p = std::min(1.0 - 1e-15, std::max(1e-15, p));
+			return -std::log(label ? p : 1.0 - p);
+		}
+		auto err = y - p;
+		return err * err;
+	}
+	auto proba = model.PredictProba(features);
+	if (metric == "logloss") {
+		auto p = std::min(1.0 - 1e-15, std::max(1e-15, proba[label]));
+		return -std::log(p);
+	}
+	D_ASSERT(metric == "brier_score");
+	double loss = 0;
+	for (idx_t c = 0; c < proba.size(); c++) {
+		auto target = c == label ? 1.0 : 0.0;
+		auto err = target - proba[c];
+		loss += err * err;
+	}
+	return loss;
+}
+
 double EvaluateModel(const BoostModel &model, const vector<double> &y, const vector<vector<double>> &x,
                      const EvalOptions &options) {
 	if (y.size() != x.size()) {
@@ -1744,44 +1830,12 @@ double EvaluateModel(const BoostModel &model, const vector<double> &y, const vec
 		}
 		return loss / static_cast<double>(y.size());
 	}
-	if (metric == "accuracy") {
-		idx_t correct = 0;
+	if (metric == "accuracy" || metric == "logloss" || metric == "brier_score") {
+		double total = 0;
 		for (idx_t i = 0; i < y.size(); i++) {
-			double pred;
-			if (model.task == BoostTask::MULTICLASS) {
-				pred = model.Predict(x[i]);
-			} else {
-				pred = model.Predict(x[i]) >= 0.5 ? 1.0 : 0.0;
-			}
-			if (pred == y[i]) {
-				correct++;
-			}
+			total += EvaluateClassificationRow(model, y[i], x[i], metric);
 		}
-		return static_cast<double>(correct) / static_cast<double>(y.size());
-	}
-	if (metric == "logloss") {
-		if (model.task == BoostTask::MULTICLASS) {
-			double loss = 0;
-			for (idx_t i = 0; i < y.size(); i++) {
-				auto proba = model.PredictProba(x[i]);
-				auto label = static_cast<idx_t>(y[i]);
-				if (label >= proba.size()) {
-					throw InvalidInputException("duckboost: multiclass label out of range during logloss");
-				}
-				auto p = std::min(1.0 - 1e-15, std::max(1e-15, proba[label]));
-				loss += -std::log(p);
-			}
-			return loss / static_cast<double>(y.size());
-		}
-		double loss = 0;
-		for (idx_t i = 0; i < y.size(); i++) {
-			auto p = std::min(1.0 - 1e-15, std::max(1e-15, model.Predict(x[i])));
-			loss += -(y[i] * std::log(p) + (1.0 - y[i]) * std::log(1.0 - p));
-		}
-		return loss / static_cast<double>(y.size());
-	}
-	if (metric == "brier_score") {
-		return EvaluateBrierScore(model, y, x);
+		return total / static_cast<double>(y.size());
 	}
 	if (metric == "roc_auc_ovr") {
 		return EvaluateRocAucOvr(model, y, x);
