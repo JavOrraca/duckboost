@@ -1,4 +1,4 @@
-"""Check rendered text geometry, including wrap inside a label that fits the page."""
+"""Follow the Agents page to the plugin and check the rendered layouts."""
 
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -55,12 +55,19 @@ def main():
         for width in (1440, 1024, 768, 430, 390, 375, 320):
             page = browser.new_page(viewport={"width": width, "height": 844},
                                     is_mobile=width <= 430, has_touch=width <= 430)
-            page.goto(f"http://127.0.0.1:{server.server_port}/plugin.html")
+            page.goto(f"http://127.0.0.1:{server.server_port}/agents.html")
+            page.evaluate("document.fonts.ready")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+            example = page.locator("#go-further-with-the-plugin")
+            assert example.locator('a[href="https://github.com/JavOrraca/duckboost-plugin"]').is_visible()
+            example.locator('a[href$="plugin.html#install"]').click()
+            page.wait_for_url("**/plugin.html#install")
+            page.wait_for_selector("#install")
             check(page, width)
             page.locator(".quarto-color-scheme-toggle").first.click()
             page.wait_for_selector("body.quarto-dark")
             check(page, width)
-            print(f"Plugin labels, prompts, tabs and navigation passed at {width}px.")
+            print(f"Agents links, plugin labels, prompts, tabs and navigation passed at {width}px.")
             page.close()
         browser.close()
         server.shutdown()

@@ -47,6 +47,44 @@ In DuckDB Python 2.0.1, use `con.sql("SELECT duckboost_agent_guide()").fetchall(
 for the full scalar. Relations lack `fetchone()`. When using `con.execute(...)`,
 finish consuming the result before issuing another query on that connection.
 
+## Install the optional agent plugin
+
+This guide works on its own. The [duckboost-plugin repository](https://github.com/JavOrraca/duckboost-plugin)
+is the source for six skills covering setup, data preparation, regression,
+classification, tuning and SQL export. The skills run in the agent's app.
+DuckDB and its duckboost extension are separate installs.
+
+Only install skills when requested. Check which app the user runs and what
+is already installed. Skip the marketplace step if `duckboost-tools` is present.
+Use the [Plugin page](https://javorraca.github.io/duckboost/plugin.html#install)
+for app instructions and downloads.
+
+In **ChatGPT** with Skills enabled, upload one skill ZIP at a time under
+**Skills → New Skill**. Start with Setup.
+
+In **Claude Cowork**, if custom plugins are allowed, add the repository URL
+under **Settings → Plugins → Add plugin** and select **duckboost**, or
+upload the dedicated Cowork ZIP.
+
+In **Claude Code**, run these commands one at a time. Check `/plugin` to
+confirm duckboost is enabled.
+
+```text
+/plugin marketplace add JavOrraca/duckboost-plugin
+/plugin install duckboost@duckboost-tools
+```
+
+For **Codex CLI**, run these in a terminal with `codex plugin` support.
+
+```sh
+codex plugin marketplace add JavOrraca/duckboost-plugin
+codex plugin add duckboost@duckboost-tools
+codex plugin list --marketplace duckboost-tools
+```
+
+Start a new session and check which duckboost skills are available. If you
+cannot access the user's app, give them the steps for that app.
+
 ## Choose the outcome
 
 | Question | Training option | What `duckboost_predict` returns | Useful checks |
