@@ -15,8 +15,23 @@ class QuietHandler(SimpleHTTPRequestHandler):
         pass
 
 
-def check(page, width):
+def check_prompts(page, width, count):
     page.evaluate("document.fonts.ready")
+    blocks = page.locator(".code-copy-outer-scaffold:has(pre.agent-prompt)")
+    assert blocks.count() == count, (page.url, width)
+    for block in blocks.all():
+        prompt = block.locator("pre.agent-prompt")
+        # A hard newline in the source can strand a word when the browser also wraps it.
+        text = prompt.text_content().strip()
+        assert "\n" not in text, (page.url, width, "hard break")
+        assert prompt.evaluate("el => el.scrollWidth <= el.clientWidth + 1"), (page.url, width)
+        if width == 390:
+            block.locator(".code-copy-button").tap()
+            assert page.evaluate("navigator.clipboard.readText()") == text, page.url
+
+
+def check(page, width):
+    check_prompts(page, width, 1)
     names = page.locator('#skills a[href$="/SKILL.md"]')
     assert names.count() == 6
     for link in names.all():
@@ -52,11 +67,18 @@ def main():
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as pw:
         Thread(target=server.serve_forever, daemon=True).start()
         browser = pw.chromium.launch(executable_path=chrome)
+        base = f"http://127.0.0.1:{server.server_port}"
         for width in (1440, 1024, 768, 430, 390, 375, 320):
             page = browser.new_page(viewport={"width": width, "height": 844},
                                     is_mobile=width <= 430, has_touch=width <= 430)
-            page.goto(f"http://127.0.0.1:{server.server_port}/agents.html")
-            page.evaluate("document.fonts.ready")
+            if width == 390:
+                page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
+            page.goto(f"{base}/vignettes/tuning.html")
+            check_prompts(page, width, 1)
+            page.goto(f"{base}/agents.html")
+            check_prompts(page, width, 2)
+            first_prompt = page.locator("pre.agent-prompt").first.text_content()
+            assert "https://javorraca.github.io/duckboost/AGENTS.md" in first_prompt
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
             example = page.locator("#go-further-with-the-plugin")
             assert example.locator('a[href="https://github.com/JavOrraca/duckboost-plugin"]').is_visible()

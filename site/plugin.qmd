@@ -79,7 +79,7 @@ Check that **duckboost** is enabled, then start a new Codex session in your proj
 
 The skills guide your agent. To measure results, it needs access to **DuckDB 2.0.1 LTS** with the [duckboost extension](getting-started.qmd#install-and-load). The optional tuning and export scripts use Python 3.10+ and the DuckDB CLI. In a chat without that access, ask for SQL to run locally.
 
-```markdown
+```{.markdown .agent-prompt}
 Check my DuckDB setup. Ask before installing anything. Use the penguins to estimate weight from bill and flipper measurements, island and sex. Show me how tuning affects error in grams and SQL size. Let me choose before testing.
 ```
 

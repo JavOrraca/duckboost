@@ -103,6 +103,13 @@ main.content div.sourceCode {
   }
   code.sourceCode { color: $guide-code-fg; }
   pre > code.sourceCode > span { line-height: 1.55; }
+  // Let copyable prose flow as a paragraph. Keep source lines in SQL and shell examples.
+  pre.agent-prompt > code.sourceCode {
+    white-space: normal;
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+    > span { display: inline; }
+  }
 }
 .code-copy-outer-scaffold > .code-copy-button {
   background-color: $guide-code-bg;

@@ -10,10 +10,8 @@ format:
 
 Would you carry a much larger SQL file to improve a weight estimate by three grams? Start with a small trial. The [plugin](../plugin.qmd) can measure that tradeoff on your own data before you commit to a longer search.
 
-```markdown
-Use the bundled penguins. Predict mass using bill length, bill depth,
-flipper length, island and sex. Show me three sample fits. How far
-off are they in grams? How big is each SQL file? Ask before tuning.
+```{.markdown .agent-prompt}
+Use the bundled penguins. Predict mass using bill length, bill depth, flipper length, island and sex. Show me three sample fits. How far off are they in grams? How big is each SQL file? Ask before tuning.
 ```
 
 ## Start with a preview
