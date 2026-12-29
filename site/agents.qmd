@@ -75,7 +75,7 @@ A good answer explains which rows were left out, whether the model beat the simp
 
 - **In a checkout**, tell the agent `Read AGENTS.md`.
 - **For a local copy**, <a href="https://javorraca.github.io/duckboost/AGENTS.md" download="AGENTS.md">download the Markdown guide</a> and save it anywhere the agent can read. For example, save it as `~/.config/duckboost/AGENTS.md` and say `Read ~/.config/duckboost/AGENTS.md`. The extension never creates that file. Refresh your copy when you upgrade.
-- **For repeated use**, the optional [duckboost plugin](https://github.com/JavOrraca/duckboost-plugin) offers setup, regression, classification and SQL export skills for Codex and Claude Code. DuckDB also maintains [general DuckDB skills](https://github.com/duckdb/duckdb-skills).
+- **For repeated use**, [install the duckboost skills](plugin.qmd) in ChatGPT, Claude Cowork, Claude Code or Codex. DuckDB also maintains [general DuckDB skills](https://github.com/duckdb/duckdb-skills).
 
 ### Read the installed copy offline
 

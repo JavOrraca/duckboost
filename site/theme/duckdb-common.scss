@@ -154,7 +154,7 @@ main.content .table {
   }
 }
 
-@media (max-width: 33rem) {
+@media (max-width: 43rem) {
   #quarto-header .navbar {
     .navbar-container {
       display: grid;
@@ -173,6 +173,10 @@ main.content .table {
     }
     .nav-link { padding: .4rem 0; font-size: .9rem; }
   }
+}
+
+@media (max-width: 22rem) {
+  #quarto-header .navbar .nav-link { font-size: .81rem; }
 }
 
 @include media-breakpoint-down(sm) {
@@ -249,5 +253,48 @@ main.content .window-comparison {
     text-align: center;
     span:first-child { text-align: left; }
     span:last-child { justify-self: end; white-space: nowrap; }
+  }
+}
+
+// Client-specific instructions and individual skill downloads.
+body.plugin-page main.content pre.sourceCode code.sourceCode > span { overflow-wrap: anywhere; }
+main.content .plugin-install {
+  .nav-link {
+    padding: .65rem clamp(.55rem, 1.4vw, 1rem);
+    font-weight: 650;
+    color: $link-color;
+    &.active { background: $body-emphasis-color; color: $body-bg; }
+  }
+  .tab-content {
+    padding: clamp(.85rem, 2.4vw, 1.4rem);
+    border: 1px solid $border-color;
+    background: $guide-panel;
+  }
+  .tab-pane > :last-child { margin-bottom: 0; }
+  .skill-downloads p {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: .5rem;
+  }
+  .skill-downloads a {
+    padding: .7rem .25rem;
+    color: $link-color;
+    background: $body-bg;
+    border: 1px solid $border-color;
+    text-align: center;
+    font-weight: 650;
+    text-decoration: none;
+    &:hover, &:focus-visible { border-color: currentColor; text-decoration: underline; }
+    &::after { content: " ↓"; }
+  }
+  @media (max-width: 47rem) {
+    .nav-tabs, .skill-downloads p { display: grid; grid-template-columns: repeat(2, 1fr); }
+    .nav-link { padding-inline: .2rem; text-align: center; }
+  }
+  @media (max-width: 25rem) {
+    .skill-downloads a {
+      font-size: .9rem;
+      &::after { display: block; content: "ZIP ↓"; font: .75rem/1.5 $font-family-monospace; }
+    }
   }
 }

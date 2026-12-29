@@ -16,7 +16,7 @@ Check my DuckDB setup, then try the delivery examples.
 How far off are the time estimates? How many late trips did we miss?
 ```
 
-In a checkout, say `Read AGENTS.md`. The [guide](AGENTS.md) works with duckboost 0.1.1. The [optional plugin](https://github.com/JavOrraca/duckboost-plugin) adds setup, regression, classification and SQL export skills for Codex and Claude Code.
+In a checkout, say `Read AGENTS.md`. The [guide](AGENTS.md) works with duckboost 0.1.1. The [optional plugin](https://github.com/JavOrraca/duckboost-plugin) adds setup, regression, classification and SQL export skills. [Install them in ChatGPT, Claude Cowork, Claude Code or Codex](https://javorraca.github.io/duckboost/plugin.html).
 
 **duckboost 0.2.0** also works offline. After `LOAD duckboost;`, run `SELECT duckboost_agent_guide();` to fetch the Markdown bundled with that build. For the full text in the CLI use the command below. Installing or loading duckboost leaves your agent configuration alone.
 

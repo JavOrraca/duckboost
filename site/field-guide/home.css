@@ -206,6 +206,7 @@ footer a { font-weight: 500; }
 }
 @media (max-width: 22rem) {
   .sheet { margin-inline: 1rem; }
-  .primary-nav { gap: .65rem; }
+  .primary-nav { gap: .35rem; }
+  .primary-nav a { font-size: .81rem; }
   .brand img { width: 1.7rem; }
 }
