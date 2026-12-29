@@ -147,6 +147,14 @@ Rebuild before rendering after edits. The optional
 Check the two marketplace entries, plugin manifests, archives and release tag
 together. Document any intentional version difference in the release notes.
 
+The [Plugin page](site/plugin.qmd) offers individual ChatGPT skills and a
+Cowork plugin ZIP. These are repackaged copies of the official plugin release.
+When updating them, set `VERSION` and the release ZIP's SHA-256 in
+`site/_helpers/plugin_downloads.py`. Run `python3 site/_helpers/plugin_downloads.py`,
+update the version and links in `site/plugin.qmd`, and commit the matching
+`site/downloads/` files. Use `--check` to compare them with the release or
+`--archive PATH` to use a local copy. Edit skills in the plugin repository.
+
 `.github/workflows/publish-docs.yml` builds DuckDB with duckboost, renders
 `site/` from scratch with Quarto, and deploys to Pages on pushes to `main`.
 

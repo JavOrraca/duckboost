@@ -5,6 +5,7 @@ project:
     - _helpers/og_url.py
     - _helpers/agent_guide.py
   resources:
+    - downloads/*.zip
     - field-guide/**
     - images/duckboost-hex.svg
     - llms.txt
@@ -35,6 +36,8 @@ website:
     right:
       - text: Guides
         href: guides.qmd
+      - text: Plugin
+        href: plugin.qmd
       - text: Reference
         href: reference.qmd
       - text: Changelog
