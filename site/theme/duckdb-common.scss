@@ -203,7 +203,7 @@ main.content details:not([class]) {
   }
 }
 
-// The common scale runs from 0 to 20 minutes. Mark the 15.5-minute limit.
+// The common scale runs from 0 to 2,000 g. Mark the 1,550 g limit.
 main.content .window-comparison {
   .nav-link {
     min-width: 4.5rem;
@@ -273,7 +273,7 @@ main.content .plugin-install {
   .tab-pane > :last-child { margin-bottom: 0; }
   .skill-downloads p {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(3, 1fr);
     gap: .5rem;
   }
   .skill-downloads a {
@@ -297,4 +297,14 @@ main.content .plugin-install {
       &::after { display: block; content: "ZIP ↓"; font: .75rem/1.5 $font-family-monospace; }
     }
   }
+}
+
+main.content .tuning-choice {
+  background: rgba(64, 153, 140, .08);
+  border-left: .25rem solid #40998c;
+  padding: 1rem 1.25rem;
+  margin-block: 1.25rem;
+  label { font-weight: 600; }
+  input { display: block; width: 100%; margin: 1rem 0; accent-color: #287b73; }
+  output { min-height: 3em; display: block; font-variant-numeric: tabular-nums; }
 }

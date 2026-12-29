@@ -1,0 +1,84 @@
+---
+title: "Score the next batch with one SQL file"
+description: "Download a fitted penguin model as one query. Clean new measurements, apply the model and return estimates in plain DuckDB."
+---
+
+A colleague sends two new penguin records. One number has spaces around it. The second bird has a missing measurement and an island name that the model has never seen. Can your colleague still use the model?
+
+**Yes.** Give them one file, `mass.sql`. It contains the cleaning rules, training medians, category dictionaries and fitted trees. They only need DuckDB to run it. The idea is familiar from [tidymodels workflows](https://workflows.tidymodels.org/). Here the saved object is an ordinary SQL query for prediction.
+
+## Try it without training
+
+```{python}
+#| echo: false
+#| output: asis
+from _helpers.plugin_examples import scoring_example
+incoming = """CREATE OR REPLACE TEMP VIEW incoming AS
+SELECT * FROM (VALUES
+  ('P101', ' 43.1 ', '17.2', '205', 'Dream', 'male'),
+  ('P102', NULL, '16.2', '216', 'New island', 'NA')
+) t(id, bill_length_mm, bill_depth_mm, flipper_length_mm, island, sex);"""
+report, rows = scoring_example(incoming)
+```
+
+Open the DuckDB 2.0.1 CLI in the download folder. Paste this block. The last line tells the CLI to run the saved file. In another client, create the view first and then execute the file contents.
+
+```{python}
+#| echo: false
+#| output: asis
+print(f"```text\n{incoming}\n.read mass.sql\n```\n")
+print("| Bird ID | Estimated mass |\n|:---|---:|")
+for r in rows:
+    print(f"| {r['id']} | {r['prediction']:,.0f} g |")
+```
+
+The first row’s extra spaces disappear. For the second row the query fills the missing bill length with the training median. An unseen island follows the model’s missing-value rule. That bird deserves extra scrutiny because the data is incomplete. These two birds illustrate scoring. We have no true weights for them.
+
+For another batch, replace the view and run the same file again. Supply a unique, nonempty ID for each bird, the three measurements in millimetres, island and sex. Column order can change. No weight column is needed.
+
+```text
+CREATE OR REPLACE TEMP VIEW incoming AS
+FROM read_csv('new_birds.csv', header=true, all_varchar=true);
+.read mass.sql
+```
+
+## Make your own file
+
+Ask the [plugin](../plugin.qmd) to “Save the selected model and all its scoring steps as one SQL file. Check the predictions in another DuckDB session.” Or run the command below with Python 3.10+ from the extracted plugin’s `plugins/duckboost` folder. Fitting requires the DuckDB 2.0.1 CLI and duckboost.
+
+We chose 30 trees at depth 2 and a learning rate of 0.1 in the [tuning walkthrough](tuning.qmd). Keep the file order unchanged. The helper refits on training and validation birds together, checks the final test birds once, and writes a **new** file. Choose a fresh filename if you already downloaded the example.
+
+```sh
+python3 skills/duckboost-export/scripts/workflow.py data/penguins.csv \
+  --target body_mass_g --numeric bill_length_mm bill_depth_mm flipper_length_mm \
+  --categorical island sex --n-estimators 30 --max-depth 2 --learning-rate 0.1 \
+  --output my-mass.sql
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(f"""On {report['eval_rows']} test birds, the model missed by **{report['model_mae']:.1f} g**
+on average, compared with **{report['baseline_mae']:.1f} g** for always guessing
+the middle weight of the {report['train_rows']} training birds. The final file
+has **{report['trees']} trees** and **{report['sql_bytes']:,} bytes**.
+The split and inputs here differ from the three-measurement first model.
+
+The helper also verified all **{report['checked_rows']} scores** by ID, including
+two extra cases with missing or unfamiliar values. The largest difference
+from the original model was **{report['max_abs_error']:.3g} g**.""")
+```
+
+The helper runs a second DuckDB process for verification. To use a separate stock installation, add `--verify-duckdb /path/to/duckdb` and check that `verifier.loaded` is false.
+
+## Include the final decision or a correction
+
+- **Binary classification.** Use `--target species --positive Gentoo --threshold 0.5` with the three measurements and omit the two categorical inputs. The saved query returns the ID, probability and a yes/no decision. Select your threshold on validation rows. A threshold changes the decision without calibrating the probabilities.
+- **Regression.** If estimates consistently run high or low, choose `--calibrate` before the first pilot and keep it for tuning and export. The helper holds out a separate group, learns the middle value of actual minus predicted weight and adds that correction to each estimate. Fewer fitting rows can hurt. The downloadable example uses the unadjusted model.
+- **A range of weights.** For lower and upper bounds, use [calibrated prediction intervals](prediction-intervals.qmd). Their SQL export includes the fitted correction.
+
+## Know what travels with the file
+
+The helper expects a clean table with one independent observation per row. It trims whitespace and treats blanks and `NA` as missing. It handles numeric conversion, missing measurements and categorical inputs. Confirm those rules match your data. If you joined sheets, converted units or reshaped monthly columns, include those steps in an input view or add them to the saved query and verify it again.
+
+The file can contain learned categories and thresholds. Review it before sharing. Keep the training recipe and data version separately if you need to refit. For an existing model, see [export and compare by ID](train-predict-export.qmd).

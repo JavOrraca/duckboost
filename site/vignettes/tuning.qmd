@@ -1,0 +1,81 @@
+---
+title: "Is tuning worth it?"
+description: "Compare prediction error, actual tree counts and scoring SQL sizes for Palmer penguins. Try a quick fit or compare six or eighteen combinations."
+format:
+  html:
+    include-after-body:
+      text: |
+        <script defer src="../field-guide/tuning.js"></script>
+---
+
+Would you carry a much larger SQL file to improve a weight estimate by three grams? Start with a small trial. The [plugin](../plugin.qmd) can measure that tradeoff on your own data before you commit to a longer search.
+
+```markdown
+Use the bundled penguins. Predict mass using bill length, bill depth,
+flipper length, island and sex. Show me three sample fits. How far
+off are they in grams? How big is each SQL file? Ask before tuning.
+```
+
+## Start with a preview
+
+The plugin sets aside 68 birds for the final test. We learn from 206 other birds and check the estimates on a separate group of 68 **validation** birds. We can use these validation results to choose a model. We keep the final test birds out of that choice.
+
+A simple guess always predicts the middle weight of the training birds. It misses by **628.3 grams** on average. That average miss is the mean absolute error, or **MAE**. Lower is better. Being 100 grams too high counts the same as being 100 grams too low.
+
+```{python}
+#| echo: false
+#| output: asis
+from _helpers.plugin_examples import tuning_results, table, compare
+runs = tuning_results()
+table(runs["preview"])
+```
+
+These are **three example fits**, one per plan. The initial model has the smallest miss of the three. The 100-tree example produces a much larger scoring file and misses by a little more. The file size includes cleaning, fitted preprocessing and prediction SQL. It measures storage, not how fast the query runs.
+
+## Choose how much to try
+
+Tuning means comparing different settings. Here we change just three things.
+
+- **Trees** (`n_estimators`) sets how many rounds the model has to correct earlier mistakes.
+- **Depth** (`max_depth`) limits the number of questions a tree asks along a path. Extra depth lets it learn more specific rules.
+- **Learning rate** (`learning_rate`) sets how much each tree changes the estimate. Smaller steps can need more trees.
+
+| Plan | What the agent tries |
+| --- | --- |
+| Quick | Keep the initial 30 trees, depth 3 and rate 0.1. Skip the search. |
+| Balanced | Try 30, 60 and 100 trees at depths 2 and 3 with rate 0.1. Six combinations. |
+| Thorough | Add depth 4 and a second rate of 0.05. Eighteen combinations in all. |
+
+## What did the search find?
+
+For this example we ran both searches. Here is the lowest validation error in each, alongside the initial model. The winning settings can differ from the preview above.
+
+```{python}
+#| echo: false
+#| output: asis
+compare(runs)
+```
+
+The slider compares the same 18 measured fits. A margin of zero picks the lowest error. A margin of five lets you choose a smaller file if it costs at most five extra grams of average error. Moving the slider uses only the results already on this page.
+
+## Try it on your own data
+
+The plugin can guide you through this in conversation. If you prefer the command line, extract the [plugin ZIP](https://github.com/JavOrraca/duckboost-plugin/releases/download/v0.2.1/duckboost-plugin-0.2.1.zip) and run this from its `plugins/duckboost` folder. Use Python 3.10+ and the [DuckDB 2.0.1 CLI with duckboost](../getting-started.qmd). Change `preview` to the plan you choose.
+
+```sh
+python3 skills/duckboost-tune/scripts/tune.py data/penguins.csv \
+  --target body_mass_g --numeric bill_length_mm bill_depth_mm flipper_length_mm \
+  --categorical island sex --plan preview
+```
+
+For a yes/no question, define what “yes” means. This command estimates the probability of a Gentoo. **Brier score** measures the average squared gap between each probability and the actual 0 or 1 outcome. Lower is better. Check missed Gentoos and false alarms too. Choose the decision threshold on validation data.
+
+```sh
+python3 skills/duckboost-tune/scripts/tune.py data/penguins.csv \
+  --target species --positive Gentoo --threshold 0.5 \
+  --numeric bill_length_mm bill_depth_mm flipper_length_mm --plan balanced
+```
+
+Use a fixed CSV of independent rows. The pilot samples up to 2,000 training and 1,000 validation rows in a repeatable random order. It still scans the input for each candidate. On small files like this one it uses all eligible rows. For repeated individuals or time series, use [group or time splits](split-and-preprocess.qmd) in SQL. For small differences, repeat the comparison on multiple training folds before deciding.
+
+When the settings are fixed, [save one scoring query](workflow.qmd). Test once on the untouched birds and report the actual error and file size. A trial on fewer rows can only estimate both.

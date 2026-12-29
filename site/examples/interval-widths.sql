@@ -1,58 +1,68 @@
--- Compare delivery windows in minutes on 1,200 synthetic orders in DuckDB 2.0.1.
--- Run in a fresh session with duckboost 0.1.0 or later installed.
+-- Run in a fresh DuckDB session from the duckboost repository root.
+-- Palmer penguins, CC0. Use the public CSV URL from the guide if needed.
 LOAD duckboost;
 
--- Set the coverage goal and the limit on average width before testing.
+-- Choose the target coverage and a hypothetical limit on average width in grams.
 SET VARIABLE alpha = 0.10;
-SET VARIABLE width_budget = 15.5;
+SET VARIABLE width_budget = 1550;
 -- This setting affects only the final retrospective comparison.
 SET VARIABLE matched_coverage = 0.90;
 
-CREATE TEMP TABLE observations AS
-WITH sampled AS (
-    SELECT i AS id,
-           (md5_number_lower('x-' || i) % 1000000) / 1000000.0 AS x,
-           (md5_number_lower('noise-' || i) % 1000000) / 1000000.0 AS u
-    FROM range(1200) t(i)
-)
--- x is the fraction of the shift elapsed when the order came in.
--- y is the delivery time in minutes. Later orders have more variable times.
-SELECT id, x, 30 + 10 * (sin(6 * x) + (0.2 + x) * (2 * u - 1)) AS y
-FROM sampled;
+CREATE TEMP TABLE birds AS
+SELECT species, bill_length_mm, bill_depth_mm, flipper_length_mm, body_mass_g
+FROM read_csv('data/penguins.csv', nullstr = 'NA')
+WHERE body_mass_g IS NOT NULL;
 
+-- Use the middle group exclusively for calibration. Settings are fixed in advance.
+CREATE TEMP TABLE samples AS
+FROM duckboost_initial_validation_split(
+  'birds', prop := [0.6, 0.2], strata := species, seed := 42
+);
+
+CREATE TEMP TABLE observations AS
+SELECT row_number() OVER (
+           ORDER BY species, bill_length_mm, bill_depth_mm, flipper_length_mm
+       ) AS id,
+       split, species, bill_length_mm, bill_depth_mm, flipper_length_mm,
+       duckboost_integer(species, ['Adelie','Chinstrap','Gentoo']) AS species_id,
+       [bill_length_mm, bill_depth_mm, flipper_length_mm, species_id] AS features,
+       body_mass_g AS y
+FROM samples;
+
+-- Feature 3 (zero-based) is the species code.
 CREATE TEMP TABLE fits AS
 SELECT
-    duckboost_train(y, [x], MAP {
-        'objective':'quantile', 'quantile_alpha':'0.05', 'n_estimators':'30',
-        'max_depth':'3', 'feature_names':'x'
+    duckboost_train(y, features, MAP {
+        'objective':'quantile', 'quantile_alpha':'0.05', 'categorical_features':'3',
+        'n_estimators':'30', 'max_depth':'3', 'learning_rate':'0.1', 'seed':'42'
     }) AS lo,
-    duckboost_train(y, [x], MAP {
-        'objective':'quantile', 'quantile_alpha':'0.5', 'n_estimators':'30',
-        'max_depth':'3', 'feature_names':'x'
+    duckboost_train(y, features, MAP {
+        'objective':'quantile', 'quantile_alpha':'0.5', 'categorical_features':'3',
+        'n_estimators':'30', 'max_depth':'3', 'learning_rate':'0.1', 'seed':'42'
     }) AS med,
-    duckboost_train(y, [x], MAP {
-        'objective':'quantile', 'quantile_alpha':'0.95', 'n_estimators':'30',
-        'max_depth':'3', 'feature_names':'x'
+    duckboost_train(y, features, MAP {
+        'objective':'quantile', 'quantile_alpha':'0.95', 'categorical_features':'3',
+        'n_estimators':'30', 'max_depth':'3', 'learning_rate':'0.1', 'seed':'42'
     }) AS hi
-FROM observations WHERE id < 700;
+FROM observations WHERE split = 'train';
 
 CREATE TEMP TABLE intervals AS
-SELECT duckboost_calibrate_interval(lo, med, hi, getvariable('alpha'), y, [x]) AS model
-FROM fits, observations WHERE id BETWEEN 700 AND 899;
+SELECT duckboost_calibrate_interval(lo, med, hi, getvariable('alpha'), y, features) AS model
+FROM fits, observations WHERE split = 'validation';
 
-CREATE TEMP TABLE holdout AS SELECT * FROM observations WHERE id >= 900;
+CREATE TEMP TABLE holdout AS SELECT * FROM observations WHERE split = 'test';
 
 -- %%
--- Fit ten historical medians on training rows only. Fall back to the training
--- median if a bin has no history. Keep every calibration and holdout row.
+-- A simple guess uses the training median for each species.
 CREATE TEMP TABLE baseline AS
 WITH centers AS (
-    SELECT floor(10 * x) AS bin, median(y) AS center
-    FROM observations WHERE id < 700 GROUP BY bin
+    SELECT species, median(y) AS center
+    FROM observations WHERE split = 'train' GROUP BY species
 )
-SELECT id, y, coalesce(center, (SELECT median(y) FROM observations WHERE id < 700)) AS point
-FROM observations LEFT JOIN centers ON floor(10 * x) = bin
-WHERE id >= 700;
+SELECT id, split, y,
+       coalesce(center, (SELECT median(y) FROM observations WHERE split = 'train')) AS point
+FROM observations LEFT JOIN centers USING (species)
+WHERE split <> 'train';
 
 -- Apply the same split-conformal rank as duckboost to absolute errors.
 CREATE TEMP TABLE radius AS
@@ -61,16 +71,16 @@ SELECT coalesce(
         [ceil((count(*) + 1) * (1 - getvariable('alpha')))::BIGINT],
     error('Insufficient calibration rows')
 ) AS r
-FROM baseline WHERE id BETWEEN 700 AND 899;
+FROM baseline WHERE split = 'validation';
 
 CREATE TEMP TABLE bands AS
 WITH predicted AS (
-    SELECT id, y, duckboost_predict_interval(model, [x]) AS b,
+    SELECT id, y, duckboost_predict_interval(model, features) AS b,
            (model::JSON->>'correction')::DOUBLE AS c
     FROM holdout, intervals
 )
 SELECT 'grouped median' AS method, id, y, point - r AS lo, point, point + r AS hi
-FROM baseline, radius WHERE id >= 900
+FROM baseline, radius WHERE split = 'test'
 UNION ALL
 SELECT 'duckboost', id, y, b.lower, b.median, b.upper FROM predicted
 UNION ALL

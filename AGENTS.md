@@ -3,12 +3,12 @@
 Use this guide for duckboost analysis. Start with the user's question in their
 own words. What does one row represent? What should we predict, at what moment,
 and what decision follows? Resolve consequential ambiguities before fitting.
-If they want a tour, use the simulated deliveries below. No data download needed.
+For a tour, use the Palmer penguins below. One row is one bird.
 
 ## Check the session
 
 Use the user's actual DuckDB connection. The target is **DuckDB 2.0.1 LTS**.
-The examples work with duckboost 0.1.1. A checkout may report a commit hash.
+The examples also work with duckboost 0.1.1. A checkout may report a commit hash.
 Check capabilities before assuming a version or installing anything.
 
 ```sql
@@ -51,9 +51,9 @@ finish consuming the result before issuing another query on that connection.
 
 | Question | Training option | What `duckboost_predict` returns | Useful checks |
 | --- | --- | --- | --- |
-| How many minutes? | `'task':'regression'` | A number in target units | MAE or RMSE vs a simple guess |
-| Will it take over 45 minutes? | `'task':'binary'`, labels 0 and 1 | Probability of class 1 | Log loss, missed events and false alarms |
-| Which of several queues? | `'task':'multiclass'`, labels 0 through K−1 | Most likely class index | Confusion counts, recall per class, log loss |
+| How heavy in grams? | `'task':'regression'` | A number in target units | MAE or RMSE vs a simple guess |
+| Is this a Gentoo? | `'task':'binary'`, labels 0 and 1 | Probability of class 1 | Log loss, missed events and false alarms |
+| Which species? | `'task':'multiclass'`, labels 0 through K−1 | Most likely class index | Confusion counts, recall per class, log loss |
 
 Save the label mapping and define the positive event. For positional models
 `duckboost_predict_proba` gives `[1-p, p]` for binary and one probability per
@@ -72,6 +72,12 @@ mistake. Accuracy alone can hide missed rare cases.
   missing counts, duplicates, ranges and class counts with aggregate SQL.
   Double-quote identifiers and single-quote strings. Verify inferred dates and
   decimal units. Count invalid casts and excluded labels.
+- For spreadsheets, confirm sheet, header, units and missing markers. Work on
+  a copy. Count blanks before turning whitespace-only strings into NULL.
+  Check whether zero is a real value. Show a before/after sample. Unpivot
+  month columns only if one prediction is for one entity at one date.
+  Keep empty months when meaningful and guard against using future values.
+  Reconcile counts and totals before training. Save repeatable cleaning SQL.
 - Use finite, observed targets. Exclude IDs, the answer and anything recorded
   after prediction time from features. Check for repeated customers and time
   trends. Hold out entire groups for new-customer predictions, or later dates
@@ -82,85 +88,101 @@ mistake. Accuracy alone can hide missed rare cases.
   temporary objects. Save the input definition, split assignments, feature order,
   label mapping, options, versions and seed for repeatability.
 
-## Try both questions in one session
+## Try two questions about the same birds
 
-Use a fresh in-memory session after loading duckboost. Each row is a simulated
-trip. Distance and planned stops are known at dispatch. Duration becomes
-available afterward. These examples fix the settings in advance.
+Use the [Palmer penguins CSV](https://raw.githubusercontent.com/JavOrraca/duckboost/main/data/penguins.csv)
+(CC0, Horst, Hill and Gorman). Both repositories include it. Run from the
+duckboost checkout or plugin's `plugins/duckboost` directory. Otherwise
+substitute the local file path or the public URL above if HTTPS access is
+available. Reading the installed guide is offline. The CSV is a separate file.
+
+In one fresh session after loading duckboost, set aside 69 of the 342 birds
+with measured mass. The two missing masses are excluded. Use only bill length,
+bill depth and flipper length as inputs. These two examples fix settings in
+advance. For tuning, reserve validation data **before** comparing models.
 
 ```sql
-CREATE TEMP TABLE trips AS
-WITH routes AS (
-  SELECT i AS id, (i * 7 % 23 + 1)::DOUBLE AS km, (i * 3 % 5)::DOUBLE AS stops
-  FROM range(500) t(i)
-)
-SELECT *, 8 + 2 * km + 3 * stops + (id * 11 % 13 - 6) AS minutes
-FROM routes;
+CREATE TEMP TABLE birds AS
+SELECT species, bill_length_mm, bill_depth_mm, flipper_length_mm, body_mass_g
+FROM read_csv('data/penguins.csv', nullstr = 'NA')
+WHERE body_mass_g IS NOT NULL;
 
-CREATE TEMP TABLE sample_trips AS
-FROM duckboost_initial_split('trips', prop := 0.8, seed := 42);
+CREATE TEMP TABLE samples AS
+FROM duckboost_initial_split('birds', prop := 0.8, strata := species, seed := 42);
 
-SELECT split, count(*) AS trips, countif(minutes > 45) AS late
-FROM sample_trips GROUP BY split ORDER BY split;
+CREATE TEMP VIEW measured AS
+SELECT *, [bill_length_mm, bill_depth_mm, flipper_length_mm] AS features
+FROM samples;
+
+SELECT split, count(*) AS birds, countif(species = 'Gentoo') AS gentoos
+FROM measured GROUP BY split ORDER BY split;
 ```
 
-### Predict minutes
+### Estimate body mass
 
-`duckboost_train` aggregates rows into one JSON string per group. Keep the
-same number and order of numeric features at scoring time. Options are a
-`MAP(VARCHAR, VARCHAR)`, including quoted numbers. Compare mean absolute error
-on unseen trips with always guessing the training median. Lower is better.
+`duckboost_train` turns a group of rows into one model (JSON text).
+Options are a `MAP(VARCHAR, VARCHAR)` with quoted numbers. Reuse the same
+feature order at scoring. Mean absolute error (MAE) is the average distance
+from the true mass in grams. Lower is better. Compare with always guessing
+the middle training mass.
 
 ```sql
-CREATE TEMP TABLE duration_fit AS
-SELECT median(minutes) AS guess,
-       duckboost_train(minutes, [km, stops], MAP {
-         'backend':'native', 'task':'regression', 'feature_names':'km,stops',
-         'n_estimators':'30', 'max_depth':'3', 'seed':'42'
+CREATE TEMP TABLE mass_fit AS
+SELECT median(body_mass_g) AS guess,
+       duckboost_train(body_mass_g, features, MAP {
+         'task':'regression', 'n_estimators':'30', 'max_depth':'3',
+         'learning_rate':'0.1', 'seed':'42'
        }) AS model
-FROM sample_trips WHERE split = 'train';
+FROM measured WHERE split = 'train';
 
-SELECT count(*) AS test_trips, round(avg(abs(minutes - guess)), 2) AS baseline_mae,
-       round(duckboost_evaluate_agg(model, minutes, [km, stops],
-             MAP {'metric':'mae'}), 2) AS model_mae
-FROM sample_trips CROSS JOIN duration_fit WHERE split = 'test';
+SELECT count(*) AS test_birds,
+       round(avg(abs(body_mass_g - guess)), 1) AS baseline_mae_g,
+       round(avg(abs(body_mass_g - duckboost_predict(model, features))), 1) AS model_mae_g
+FROM measured CROSS JOIN mass_fit WHERE split = 'test';
 ```
 
-### Flag late trips
+### Identify Gentoo penguins
 
-Use duration only to construct the label. Compare the mean squared probability
-error (Brier score) with predicting the training event rate for everyone.
-Lower is better. The counts illustrate a fixed 0.5 threshold.
+A Gentoo gets label 1, every other species gets 0. Count mistakes at a
+fixed 50% threshold. Compare the average squared probability error (Brier
+score, lower is better) with predicting the training share of Gentoos.
 
 ```sql
-CREATE TEMP TABLE late_fit AS
-SELECT avg((minutes > 45)::DOUBLE) AS rate,
-       duckboost_train((minutes > 45)::DOUBLE, [km, stops], MAP {
-         'task':'binary', 'n_estimators':'30', 'seed':'42'
+CREATE TEMP TABLE species_fit AS
+SELECT avg((species = 'Gentoo')::DOUBLE) AS rate,
+       duckboost_train((species = 'Gentoo')::DOUBLE, features, MAP {
+         'task':'binary', 'n_estimators':'30', 'max_depth':'3',
+         'learning_rate':'0.1', 'seed':'42'
        }) AS model
-FROM sample_trips WHERE split = 'train';
+FROM measured WHERE split = 'train';
 
 WITH scored AS (
-  SELECT (minutes > 45)::DOUBLE AS y, rate,
-         duckboost_predict(model, [km, stops]) AS p
-  FROM sample_trips CROSS JOIN late_fit WHERE split = 'test'
+  SELECT (species = 'Gentoo')::DOUBLE AS y, rate,
+         duckboost_predict(model, features) AS p
+  FROM measured CROSS JOIN species_fit WHERE split = 'test'
 )
-SELECT count(*) AS test_trips, countif(y = 1) AS actual_late,
-       round(avg((y - rate)^2), 3) AS baseline_brier,
-       round(avg((y - p)^2), 3) AS model_brier,
+SELECT count(*) AS test_birds, countif(y = 1) AS gentoos,
+       round(avg((y - rate)^2), 4) AS baseline_brier,
+       round(avg((y - p)^2), 4) AS model_brier,
        countif(y = 1 AND p < 0.5) AS missed, countif(y = 0 AND p >= 0.5) AS false_alarms
 FROM scored;
 ```
 
 ## Adapt and deliver
 
-- **Tune** independent rows with `duckboost_initial_validation_split` or
+- **Offer tuning before testing.** Ask whether to keep the initial settings or
+  compare a few models first. Offer a small seeded pilot within training
+  data. On the same validation rows show error vs a simple guess, actual tree
+  counts and UTF-8 scoring SQL bytes for each fit. Explain smaller errors and
+  file sizes. Change only tree count, maximum depth and learning rate. A
+  larger search can do worse. See the [tuning guide](https://javorraca.github.io/duckboost/vignettes/tuning.html).
+- **Split** independent rows with `duckboost_initial_validation_split` or
   `duckboost_vfold`. Preserve time or group boundaries for dependent rows.
   For early stopping pass `split = 'validation'` as the BOOLEAN argument to
   `duckboost_train`, set `'early_stopping_rounds':'5'` and include only train
   and validation rows. Reserve test rows for the final comparison.
   Positional training also accepts nonnegative sample weights.
-- **Prepare features** with `duckboost_train_raw(y, struct_pack(plan := plan, km := km))`
+- **Prepare features** with `duckboost_train_raw(y, struct_pack(island := island, bill := bill_length_mm))`
   for VARCHAR and numeric fields. It stores training dictionaries and optional
   `'numeric_imputation':'median'`. Match field names and types in
   `duckboost_predict_raw`. Unseen categories follow the missing branch.
@@ -173,16 +195,21 @@ FROM scored;
   causality. For raw models, compute metrics directly from raw predictions.
   `duckboost_fit` and `duckboost_score` wrap positional training and scoring
   as table macros. Quote the table name and pass column expressions.
-- **Export** via `duckboost_to_sql(model, 'trips', ['km','stops'], MAP {'keep_columns':'id'})`
+- **Export** via `duckboost_to_sql(model, 'incoming', ['bill_length_mm','bill_depth_mm','flipper_length_mm'], MAP {'keep_columns':'id'})`
   or `duckboost_to_sql_raw`. These return query text. Inspect it, run it on
   trusted inputs in fresh DuckDB and compare predictions by unique ID,
   including missing values. Only the generated scoring query works without
   duckboost. For external models use `duckboost_import` with supported XGBoost
   JSON dumps, LightGBM text or CatBoost JSON. Verify against original scores.
+- **Save the workflow.** If requested, package repeatable row cleaning, fitted
+  transformations, inference and any chosen decision rule or calibration
+  in a single scoring query. Keep inputs and units explicit. Verify in a
+  fresh session with new rows, including blanks and unseen categories.
+  Arbitrary upstream SQL is not recorded automatically by model export.
 - **Estimate ranges** with three quantile fits, separate calibration rows and
   `duckboost_calibrate_interval`. Use `duckboost_predict_interval` or
   `duckboost_interval_to_sql`. Report test coverage and width together.
-  Coverage describes similar trips as a group. Individual trips can still fall outside the range.
+  Coverage describes similar birds as a group. An individual mass can fall outside the range.
 - **Explain the result** in the user's units, including the baseline, held-out
   row count, exclusions, limitations and the SQL to repeat it. Say when the
   model failed to improve the baseline. Distinguish measured results from

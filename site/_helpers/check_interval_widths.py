@@ -6,12 +6,14 @@ from _helpers.duckrun import parse_json_sets, run_sql
 def check_interval_widths(fit_and_calibrate, make_bands, frozen, matched):
     parity = """
     SET VARIABLE export_bands = (
-        SELECT duckboost_interval_to_sql(model, 'holdout', ['x'], ['id']) FROM intervals
+        SELECT duckboost_interval_to_sql(model, 'holdout',
+               ['bill_length_mm','bill_depth_mm','flipper_length_mm','species_id'], ['id'])
+        FROM intervals
     );
     WITH native AS (SELECT * FROM bands WHERE method = 'duckboost'),
          exported AS (SELECT * FROM query(getvariable('export_bands')))
-    SELECT count(*) = 300 AND count(DISTINCT holdout.id) = 300
-           AND count_if(lo = lower AND point = median AND hi = upper) = 300 AS same
+    SELECT count(*) = 69 AND count(DISTINCT holdout.id) = 69
+           AND count_if(lo = lower AND point = median AND hi = upper) = 69 AS same
     FROM holdout FULL JOIN native USING (id) FULL JOIN exported USING (id);
     """
     # Rank 2 hits a tie at -2. The last two intervals shrink to empty sets.
@@ -32,7 +34,7 @@ def check_interval_widths(fit_and_calibrate, make_bands, frozen, matched):
     ])
     observed, adjusted, exported, low, high, edge = parse_json_sets(run_sql(sql, json_output=True))
     if exported != [{"same": True}]:
-        raise RuntimeError("Native and exported intervals must agree on all 300 holdout IDs.")
+        raise RuntimeError("Native and exported intervals must agree on all 69 holdout IDs.")
 
     def check(rows, columns, expected):
         actual = [tuple(row[key] for key in columns.split()) for row in rows]
@@ -40,22 +42,22 @@ def check_interval_widths(fit_and_calibrate, make_bands, frozen, matched):
             raise RuntimeError(f"Unexpected interval results for {columns}: {actual!r}")
 
     check(observed, "method n covered coverage mae mean_width in_budget", [
-        ("before calibration", 300, 258, 0.86, 3.7180, 14.6739, True),
-        ("duckboost", 300, 264, 0.88, 3.7180, 14.9679, True),
-        ("grouped median", 300, 269, 0.8967, 3.9277, 16.2175, False),
+        ("before calibration", 69, 57, 0.8261, 244.7344, 1457.63, True),
+        ("duckboost", 69, 66, 0.9565, 244.7344, 1918.4639, False),
+        ("grouped median", 69, 63, 0.913, 378.6232, 1550.0, True),
     ])
     columns = "method requested covered n coverage per_side mean_width"
     check(adjusted, columns, [
-        ("duckboost", 270, 270, 300, 0.90, 0.18825, 15.3444),
-        ("grouped median", 270, 270, 300, 0.90, 0.03511, 16.2877),
+        ("duckboost", 63, 63, 69, 0.913, -135.72673, 1647.0104),
+        ("grouped median", 63, 63, 69, 0.913, 0.0, 1550.0),
     ])
     check(low, "method requested covered mean_width", [
-        ("duckboost", 240, 240, 13.4213),
-        ("grouped median", 240, 240, 12.2107),
+        ("duckboost", 56, 56, 1348.0989),
+        ("grouped median", 56, 56, 1150.0),
     ])
     check(high, "method requested covered mean_width", [
-        ("duckboost", 285, 285, 16.3490),
-        ("grouped median", 285, 285, 18.2880),
+        ("duckboost", 66, 66, 1772.2438),
+        ("grouped median", 66, 66, 1800.0),
     ])
     check(edge, columns, [("tied", 2, 3, 5, 0.60, -2, 1.2)])
     return observed, {80: low, 90: adjusted, 95: high}

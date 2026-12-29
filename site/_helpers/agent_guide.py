@@ -15,10 +15,10 @@ def example_results():
     blocks = re.findall(r"^```sql\n(.*?)^```$", guide, re.M | re.S)
     sql = "\n".join(blocks)
     results = parse_json_sets(run_sql(sql, json_output=True))
-    duration, late = results[-2][0], results[-1][0]
-    if duration["test_trips"] != 100 or late["test_trips"] != 100:
-        raise ValueError("Both examples should evaluate the same 100 test trips.")
-    return duration, late
+    mass, species = results[-2][0], results[-1][0]
+    if mass["test_birds"] != 69 or species["test_birds"] != 69:
+        raise ValueError("Both examples should evaluate the same 69 test birds.")
+    return mass, species
 
 
 if __name__ == "__main__":

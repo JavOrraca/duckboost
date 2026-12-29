@@ -1,503 +1,169 @@
 ---
-title: "Splitting data and preprocessing"
+title: "Split rows and prepare features"
+description: "Keep test birds out of training, prepare numeric and text columns in DuckDB and save preprocessing with a duckboost model."
 ---
 
-Two penguins are missing their flipper measurements. You could fill the gaps with the median flipper length. But **which birds should count toward that median**?
+If a new penguin lacks a flipper measurement, which birds should count toward a replacement value? **Only the training birds.** Save their median and use it again for new birds. If the test birds help choose the value, their information leaks into the model.
 
-Use **only the training birds**. Save that median and use it whenever a measurement is missing, including for the next bird you see. You can [build the steps in SQL](#a-complete-example) or [save them with a named-column model](#named-column-model). If you use tidymodels in R, the same ideas appear in [rsample](https://rsample.tidymodels.org/) and [recipes](https://recipes.tidymodels.org/).
+## Which split do you need? {#the-three-sets}
 
-After [installing duckboost](../getting-started.qmd), start a fresh DuckDB session each time a block begins with `LOAD duckboost`. Run the remaining blocks in that example in order. DuckDB uses `httpfs` to read the Palmer penguins CSV over HTTPS.
+| Plan | How to use the birds |
+| --- | --- |
+| Settings fixed beforehand | Train on one group and test on the rest. |
+| Comparing settings or using early stopping | Fit on training birds, choose on validation birds, then measure the final model once on test birds. |
+| Comparing settings with limited data | Reserve the test birds first. Rotate the remaining birds through training and validation in [folds](#cross-validation-folds). |
 
-## Why split at all
-
-If you calculate the median before splitting, the test birds help decide what the model sees during training. This is called **data leakage**. It can make a model look better than it will be on new birds. Set the test rows aside before filling gaps, choosing features or tuning the model.
-
-## The three sets
-
-| Set | Its job | How often you look at it |
-| --- | --- | --- |
-| **Training** | Fit the model. Also learn preprocessing values (medians, category levels). | As often as you like. |
-| **Validation** | Compare candidate models or hyperparameter settings and pick one. | Many times, but only to choose. |
-| **Test** | Give one honest estimate of the final, chosen model. | Once, at the very end. |
-
-The words get mixed up because different tools use them differently. scikit-learn's `train_test_split` and Keras's `validation_split` both make one held-out set and leave it to you whether it is used for choosing (validation) or for the final estimate (test). On this page, and in tidymodels, **validation** means "used to choose" and **test** means "used once, to report".
-
-### Which split do you need?
-
-- **Two-way: train / test.** Use this when you are not tuning anything, or when you tune with cross-validation inside the training set (next bullet). Fit on training, score test once.
-- **Two-way plus cross-validation.** Split train / test first, then cut the *training* rows into *v* folds. Each candidate setting is fitted *v* times, each time holding out one fold and scoring it. The average over folds replaces a validation set. It uses the data more efficiently, so it is the usual choice for small datasets like this one (344 penguins).
-- **Three-way: train / validation / test.** Use this when you tune and have enough rows that one validation set gives a stable score. It is simpler and *v* times cheaper than cross-validation.
-
-Whichever you choose, the test set is touched once. After choosing a setting, refit it on all the non-test rows (training plus validation, or the whole training set in cross-validation), then score test.
-
-In cross-validation, rsample calls the two parts of each fold the *analysis* and *assessment* sets, so they are not confused with the outer train and test sets.
+These splits assume independent birds. For repeated observations of the same subject, keep the whole subject in one group. To predict a future year, [test on later years](train-predict-export.qmd).
 
 ## Split helpers
 
-| duckboost | rsample | Adds a column |
-| --- | --- | --- |
-| `duckboost_initial_split` | `initial_split()` | `split`: `'train'` or `'test'` |
-| `duckboost_initial_validation_split` | `initial_validation_split()` | `split`: `'train'`, `'validation'`, or `'test'` |
-| `duckboost_vfold` | `vfold_cv()` | `fold`: an integer from 1 to `v` |
+[Install duckboost](../getting-started.qmd) and run these steps in order in a fresh DuckDB session. For offline use replace the URL with `'data/penguins.csv'` from the repository root.
 
-```text
-duckboost_initial_split(source, prop := 0.75, strata := NULL, seed := 42)
-duckboost_initial_validation_split(source, prop := [0.6, 0.2], strata := NULL, seed := 42)
-duckboost_vfold(source, v := 5, strata := NULL, seed := 42)
-```
+### Train and test {#train-test}
 
-They are table macros. They return every row of `source` with one extra column.
-
-- **`source`** is a table or view name, as a string.
-- **`prop`** is the training share for the two-way split. For the three-way split, it is `[training, validation]`, and test gets the rest.
-- **`strata`** is a column or expression. When it is set, every value of it is split in the same proportions, so a rare class is not left out of the test set by chance. Stratify on the outcome for classification. A numeric column must be binned first, for example `strata := ntile(4) OVER (ORDER BY body_mass_g)` for quartiles, which is what rsample does for you automatically.
-- **`seed`** plays the role of R's `set.seed()`. The same rows and the same seed always give the same split, whatever order the rows are stored in. A different seed gives a different split.
-
-Each stratum gets `round(prop × n)` training rows, so the proportions are exact per stratum, up to rounding.
-
-The split is computed from a hash of each row's values. Adding a column, or changing a value, changes the split. Save the result as a table once, like saving an rsample split object, and reuse that table.
-
-### Train / test
+Our goal is to estimate body mass from three measurements and a known species. The two [penguins](datasets.qmd) with missing flipper lengths also lack the mass we need to check our answers. Exclude both. Never fill in the outcome.
 
 ```{python}
 #| echo: false
 #| output: asis
 from _helpers.duckrun import show
+from _helpers.example_data import BIRDS, TWO_WAY, THREE_WAY
 
-show("""
-LOAD duckboost;
-CREATE TABLE penguins AS FROM read_csv('https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv', nullstr = 'NA');
-CREATE TABLE penguins_split AS
-FROM duckboost_initial_split('penguins', prop := 0.75, strata := species);
-
-SELECT species, split, count(*) AS n
-FROM penguins_split
-GROUP BY ALL
-ORDER BY ALL;
+setup = BIRDS + TWO_WAY
+show(setup + """
+SELECT species, countif(split = 'train') AS train, countif(split = 'test') AS test
+FROM samples GROUP BY species ORDER BY species;
 """)
 ```
 
-Each species keeps 75% of its rows for training. Downstream queries filter on the new column: `WHERE split = 'train'` to fit, and `WHERE split = 'test'` for the final score.
+`prop := 0.8` requests 80% training rows. `strata := species` applies the split within each species, with rounding. Check that every species has enough examples in each set. A seed helps repeat the split, but the macros hash **all input columns**. Save the assignments before adding features or changing values.
 
-### Train / validation / test
+### Train, validate and test {#train-validation-test}
+
+For [early stopping](native-trainer.qmd) or [tuning](tuning.qmd), use a three-way split instead. Here 60% train the model, 20% guide choices and the remainder estimate final error. This separate table leaves `samples` unchanged.
 
 ```{python}
 #| echo: false
 #| output: asis
-show("""
-LOAD duckboost;
-CREATE TABLE penguins AS FROM read_csv('https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv', nullstr = 'NA');
-CREATE TABLE penguins_split AS
-FROM duckboost_initial_validation_split('penguins', prop := [0.6, 0.2], strata := species);
-
-SELECT split, count(*) AS n, round(count(*) / sum(count(*)) OVER (), 3) AS share
-FROM penguins_split
-GROUP BY split
-ORDER BY split;
-""")
-```
-
-The [grid search example](datasets.qmd#binary-with-a-grid-search-sex) shows how to use this split: fit each candidate on `'train'`, compare them on `'validation'`, refit the winner on both, and score `'test'` once.
-
-Or pass train and validation rows together and let early stopping use the external mask:
-
-```{python}
-#| echo: false
-#| output: asis
-show("""
-LOAD duckboost;
-CREATE TABLE penguins AS
-FROM read_csv('https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv', nullstr = 'NA')
-WHERE bill_length_mm IS NOT NULL AND sex IS NOT NULL;
-CREATE TABLE penguins_tvt AS
-FROM duckboost_initial_validation_split('penguins', prop := [0.6, 0.2], strata := species, seed := 42);
-CREATE VIEW penguins_fit_rows AS
-FROM penguins_tvt WHERE split IN ('train', 'validation');
-
-CREATE TABLE penguins_model AS
-FROM duckboost_fit(
-  'penguins_fit_rows',
-  (sex = 'male')::DOUBLE,
-  [bill_length_mm, bill_depth_mm, flipper_length_mm, body_mass_g],
-  is_validation := (split = 'validation'),
-  options := MAP {
-    'task': 'binary',
-    'n_estimators': '40',
-    'max_depth': '3',
-    'learning_rate': '0.2',
-    'early_stopping_rounds': '5',
-    'seed': '11',
-    'feature_names': 'bill_length_mm,bill_depth_mm,flipper_length_mm,body_mass_g'
-  }
-);
-
-SELECT
-  round(duckboost_evaluate_agg(
-    m.model,
-    (s.sex = 'male')::DOUBLE,
-    [s.bill_length_mm, s.bill_depth_mm, s.flipper_length_mm, s.body_mass_g],
-    MAP {'metric': 'accuracy'}
-  ), 3) AS test_accuracy
-FROM penguins_model m, penguins_tvt s
-WHERE s.split = 'test';
-""")
+show(THREE_WAY.replace("TABLE samples", "TABLE three_way") + """
+SELECT split, count(*) AS birds FROM three_way GROUP BY split ORDER BY split;
+""", setup=BIRDS)
 ```
 
 ### Cross-validation folds
 
-Folds are cut from the *training* rows only, so split first, then pass a view of the training rows to `duckboost_vfold`:
+Another option is to split only the 273 training birds into five groups. In each round, leave one group out, fit on the other four and score the omitted group. Learn any preprocessing again inside each round.
 
 ```{python}
 #| echo: false
 #| output: asis
 show("""
-LOAD duckboost;
-CREATE TABLE penguins AS FROM read_csv('https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv', nullstr = 'NA');
-CREATE TABLE penguins_split AS
-FROM duckboost_initial_split('penguins', strata := species);
-CREATE VIEW penguins_train AS
-FROM penguins_split WHERE split = 'train';
-CREATE TABLE penguins_folds AS
-FROM duckboost_vfold('penguins_train', v := 5, strata := species);
+CREATE TEMP VIEW training AS FROM samples WHERE split = 'train';
 
-SELECT
-  fold,
-  count(*) AS n,
-  count(*) FILTER (WHERE species = 'Adelie') AS adelie,
-  count(*) FILTER (WHERE species = 'Chinstrap') AS chinstrap,
-  count(*) FILTER (WHERE species = 'Gentoo') AS gentoo
-FROM penguins_folds
-GROUP BY fold
-ORDER BY fold;
-""")
+CREATE TEMP TABLE folds AS
+FROM duckboost_vfold('training', v := 5, strata := species, seed := 42);
+
+SELECT fold, count(*) AS birds, countif(species = 'Chinstrap') AS chinstrap
+FROM folds GROUP BY fold ORDER BY fold;
+""", setup=setup)
 ```
 
-Folds differ in size by at most one row, and each species is spread evenly across them.
-
-To cross-validate, fit one model per fold on the other folds, then score each model on the fold it did not see. A table of fold numbers crossed with the training rows does all *v* fits in one `GROUP BY`. Adding a second grid column, here `max_depth`, compares settings the way `tune::tune_grid()` does. To keep this example short, it drops the two birds with no measurements instead of imputing them; [Preprocessing](#preprocessing) shows imputation.
-
-```{python}
-#| echo: false
-#| output: asis
-PENGUINS_FOLDS = """
-LOAD duckboost;
-CREATE TABLE penguins AS FROM read_csv('https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv', nullstr = 'NA');
-CREATE TABLE penguins_split AS
-FROM duckboost_initial_split('penguins', strata := species);
-CREATE VIEW penguins_train AS
-FROM penguins_split WHERE split = 'train' AND bill_length_mm IS NOT NULL;
-CREATE TABLE penguins_folds AS
-FROM duckboost_vfold('penguins_train', v := 5, strata := species);
-CREATE TABLE cv AS
-SELECT
-  fold,
-  duckboost_integer(species, ['Adelie', 'Chinstrap', 'Gentoo']) - 1 AS label,
-  [bill_length_mm, bill_depth_mm, flipper_length_mm, body_mass_g] AS features
-FROM penguins_folds;
-"""
-
-show(PENGUINS_FOLDS + """
-CREATE TABLE fold_models AS
-SELECT
-  k.fold AS held_out,
-  d.max_depth,
-  duckboost_train(
-    cv.label, cv.features,
-    MAP {'task': 'multiclass', 'n_estimators': '30', 'max_depth': d.max_depth}
-  ) AS model
-FROM cv, range(1, 6) k(fold), (VALUES ('1'), ('3')) d(max_depth)
-WHERE cv.fold <> k.fold
-GROUP BY k.fold, d.max_depth;
-
-SELECT
-  m.max_depth,
-  round(avg(m.accuracy), 3) AS cv_accuracy,
-  round(min(m.accuracy), 3) AS worst_fold,
-  round(max(m.accuracy), 3) AS best_fold
-FROM (
-  SELECT
-    fm.held_out,
-    fm.max_depth,
-    avg((duckboost_predict(fm.model, cv.features) = cv.label)::INTEGER) AS accuracy
-  FROM fold_models fm, cv
-  WHERE cv.fold = fm.held_out
-  GROUP BY fm.held_out, fm.max_depth
-) m
-GROUP BY m.max_depth
-ORDER BY m.max_depth;
-""")
-```
-
-Both depths have the same mean accuracy here. When settings tie, prefer the simpler one: depth 1 also has the better worst fold, so its score varies less from fold to fold. The test rows play no part in this comparison. Once you have picked a setting, refit it on all the training rows and score the test rows once.
-
-## Preprocessing
-
-### Learn on training, apply everywhere
-
-recipes separates preprocessing into two steps. `prep()` learns values from the training rows, such as each column's median or the list of categories. `bake()` applies those learned values to any rows: training, validation, test, or new data next month.
-
-In SQL this is a one-row table of learned values, computed with `WHERE split = 'train'`, and a query that joins it to every row. Because the values come only from training rows, nothing about the test rows leaks into the model.
-
-| recipes | SQL with duckboost |
-| --- | --- |
-| `recipe()` + `step_*()` | The expressions in the bake query |
-| `prep(training)` | `CREATE TABLE prep AS SELECT median(...), duckboost_levels(...) FROM ... WHERE split = 'train'` |
-| `bake(new_data)` | `SELECT ... FROM data, prep` |
-
-### What tree models need, and what they do not
-
-Gradient-boosted trees split on thresholds, so they are unaffected by any transformation that keeps the order of a column's values. Centering, scaling (`step_normalize()`), and log transforms of *predictors* change nothing, so you can skip them.
-
-What duckboost does need:
-
-- **Numbers only.** Features are a `LIST` of `DOUBLE`, so categorical columns must be encoded as numbers.
-- **No `NULL`s.** `duckboost_train` rejects a `NULL` feature value. Impute it, add an indicator, or drop the row.
-
-### Preprocessing helpers
-
-| duckboost | recipes | What it does |
-| --- | --- | --- |
-| `duckboost_levels` | The levels `prep()` stores for `step_dummy()` / `step_other()` | Aggregate. Sorted list of the distinct non-`NULL` values of `x` that occur at least `min_count` times. |
-| `duckboost_dummy` | `step_dummy()` | A `LIST` of 0/1 `DOUBLE`s, one per level. By default the first level is the reference and gets no column; `one_hot := true` keeps every level. |
-| `duckboost_dummy_names` | The column names `step_dummy()` creates | Matching names such as `island_Dream`, for the `feature_names` option. |
-| `duckboost_integer` | `step_integer()` | The level's position, 1 to *k*, as a `DOUBLE`. `NULL` and values not in `levels` become 0. |
-| `duckboost_other` | `step_other()` | Keeps values that are in `levels` and replaces the rest with `other`. `NULL` stays `NULL`. |
-
-```text
-duckboost_levels(x, min_count := 1)
-duckboost_dummy(x, levels, one_hot := false)
-duckboost_dummy_names(prefix, levels, one_hot := false)
-duckboost_integer(x, levels)
-duckboost_other(x, levels, other := 'other')
-```
-
-These need no helper, because they are one SQL expression each:
-
-| recipes | SQL |
-| --- | --- |
-| `step_impute_median()`, `step_impute_mean()` | `coalesce(x, prep.x_median)`, with `median(x)` or `avg(x)` in the prep table |
-| `step_indicate_na()` | `(x IS NULL)::DOUBLE` as an extra feature |
-| `step_mutate()` | Any expression, such as `bill_length_mm / bill_depth_mm` |
-
-```{python}
-#| echo: false
-#| output: asis
-show("""
-LOAD duckboost;
-SELECT
-  island,
-  duckboost_dummy(island, ['Biscoe', 'Dream', 'Torgersen']) AS dummy,
-  duckboost_dummy(island, ['Biscoe', 'Dream', 'Torgersen'], one_hot := true) AS one_hot,
-  duckboost_integer(island, ['Biscoe', 'Dream', 'Torgersen']) AS integer,
-  duckboost_other(island, ['Biscoe', 'Dream']) AS other
-FROM (VALUES ('Biscoe'), ('Dream'), ('Torgersen'), ('Mars'), (NULL)) v(island);
-""")
-```
-
-### Dummy, one-hot, or integer?
-
-- **Dummy** (the recipes default) makes *k* − 1 columns. Linear models need this, because *k* columns that always sum to 1 are redundant with the intercept. The catch is that the reference level, an unseen value (`'Mars'` in the example), and `NULL` all encode as all zeros, so they look the same to the model.
-- **One-hot** (`one_hot := true`) makes *k* columns. Trees do not need a reference level, and each level can be split on directly. Unseen values and `NULL` still encode as all zeros, but that no longer matches a real level. **This is usually the right choice for duckboost.**
-- **Integer** makes one column. It is compact for columns with many levels, and natural for ordered categories (small < medium < large). For unordered categories the order is alphabetical and meaningless, but trees can still isolate a level with two splits.
-
-To pool rare levels first, like `step_other()`, learn the levels with a minimum count, then apply `duckboost_other` before encoding: `duckboost_dummy(duckboost_other(x, p.x_levels), list_append(p.x_levels, 'other'), one_hot := true)`.
-
-### A complete example
-
-Predict species from all the penguin columns. Two birds have no measurements and eleven have no recorded sex, so the numeric columns get the training median, and `sex` is one-hot encoded (a missing sex becomes all zeros). `island` and `sex` levels are learned from the training rows.
-
-First the split and the prep table, which is everything learned from training:
-
-```{python}
-#| echo: false
-#| output: asis
-PENGUINS_PREP = """
-LOAD duckboost;
-CREATE TABLE penguins AS FROM read_csv('https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv', nullstr = 'NA');
-CREATE TABLE penguins_split AS
-FROM duckboost_initial_split('penguins', prop := 0.75, strata := species);
-
-CREATE TABLE prep AS
-SELECT
-  median(bill_length_mm) AS bill_length_mm,
-  median(bill_depth_mm) AS bill_depth_mm,
-  median(flipper_length_mm) AS flipper_length_mm,
-  median(body_mass_g) AS body_mass_g,
-  duckboost_levels(island) AS island_levels,
-  duckboost_levels(sex) AS sex_levels,
-  duckboost_levels(species) AS species_levels
-FROM penguins_split
-WHERE split = 'train';
-"""
-
-show(PENGUINS_PREP + """
-FROM prep;
-""")
-```
-
-This is what the learned values do to the birds with missing values. A missing measurement becomes the training median, and a missing sex becomes all zeros:
-
-```{python}
-#| echo: false
-#| output: asis
-show(setup=PENGUINS_PREP, sql="""
-SELECT
-  s.species,
-  s.bill_length_mm,
-  s.sex,
-  coalesce(s.bill_length_mm, p.bill_length_mm) AS bill_length_baked,
-  duckboost_dummy(s.sex, p.sex_levels, one_hot := true) AS sex_baked
-FROM penguins_split s, prep p
-WHERE s.sex IS NULL
-ORDER BY s.bill_length_mm NULLS FIRST, s.species
-LIMIT 5;
-""")
-```
-
-The bake query applies the prep table to every row. The same query builds the feature list and its names, so the two cannot drift apart:
-
-```{python}
-#| echo: false
-#| output: asis
-PENGUINS_BAKE = """
-CREATE TABLE baked AS
-SELECT
-  s.split,
-  s.species,
-  duckboost_integer(s.species, p.species_levels) - 1 AS label,
-  list_concat(
-    [
-      coalesce(s.bill_length_mm, p.bill_length_mm),
-      coalesce(s.bill_depth_mm, p.bill_depth_mm),
-      coalesce(s.flipper_length_mm, p.flipper_length_mm),
-      coalesce(s.body_mass_g, p.body_mass_g)
-    ],
-    duckboost_dummy(s.island, p.island_levels, one_hot := true),
-    duckboost_dummy(s.sex, p.sex_levels, one_hot := true)
-  ) AS features,
-  array_to_string(list_concat(
-    ['bill_length_mm', 'bill_depth_mm', 'flipper_length_mm', 'body_mass_g'],
-    duckboost_dummy_names('island', p.island_levels, one_hot := true),
-    duckboost_dummy_names('sex', p.sex_levels, one_hot := true)
-  ), ',') AS feature_names
-FROM penguins_split s, prep p;
-"""
-
-show(setup=PENGUINS_PREP, sql=PENGUINS_BAKE + """
-SELECT DISTINCT feature_names FROM baked;
-""")
-```
-
-Train on the training rows and score the test rows once:
-
-```{python}
-#| echo: false
-#| output: asis
-show(setup=PENGUINS_PREP + PENGUINS_BAKE, sql="""
-CREATE TABLE models AS
-SELECT duckboost_train(
-  label, features,
-  MAP {
-    'task': 'multiclass',
-    'n_estimators': '30',
-    'max_depth': '3',
-    'feature_names': feature_names
-  }
-) AS model
-FROM baked
-WHERE split = 'train';
-
-SELECT
-  count(*) AS test_rows,
-  round(duckboost_evaluate_agg(model, label, features, MAP {'metric': 'accuracy'}), 3) AS test_accuracy,
-  round(duckboost_evaluate_agg(model, label, features, MAP {'metric': 'logloss'}), 3) AS test_logloss
-FROM models, baked
-WHERE split = 'test'
-GROUP BY model;
-""")
-```
-
-All 344 penguins are used, including the ones with missing values, and nothing computed from the test rows reaches the model.
-
-For this custom one-hot penguin recipe, keep the `prep` table with the positional model. To score new penguins, run the same bake query with the saved medians and levels.
-
-A note on cross-validation: strictly, preprocessing should be learned again inside each fold, from that fold's analysis rows only. The tune package does this for you. With medians and level lists, learning them once from the whole training set changes the fold scores very little, but for heavier steps, such as target encoding, prep per fold.
-
+Choose settings using the average validation error across folds. Refit on the full training set, then check the test rows once.
 
 ## Save preprocessing with a named-column model {#named-column-model}
 
-A subscription model can learn its category dictionary and numeric medians during training. Supply the input fields as a named `STRUCT`. Their names, DuckDB types, and feature order are stored in the model JSON. The following training set has two observed plans. The enterprise plan occurs only in validation and stays outside the dictionary.
+Return to the original two-way `samples` table. For this example the settings are fixed in advance. `duckboost_train_raw` learns a dictionary of species names and saves it with the trees. The optional `numeric_imputation` setting also stores a median for each numeric field.
 
 ```{python}
 #| echo: false
 #| output: asis
-import json
-from _helpers.duckrun import parse_json_sets, run_sql
-
-raw_fit = """
-LOAD duckboost;
-CREATE TABLE subscriptions AS SELECT * FROM (VALUES
-  ('basic',  2,  3::DOUBLE,  4.0, false),
-  ('basic',  4,  5::DOUBLE,  6.0, false),
-  ('pro',    8, 15::DOUBLE, 18.0, false),
-  ('pro', NULL, 21::DOUBLE, 24.0, false),
-  ('enterprise', 90, 80::DOUBLE, 94.0, true)
-) AS obs(plan_type, tenure_months, usage_30d, spend, is_validation);
-
-CREATE TABLE models AS
-SELECT duckboost_train_raw(spend, struct_pack(
-  plan_type := plan_type, tenure_months := tenure_months, usage_30d := usage_30d
-), is_validation, MAP {'numeric_imputation':'median', 'n_estimators':'3'}) AS model
-FROM subscriptions;
+fit = """
+CREATE TEMP TABLE fit AS
+SELECT median(body_mass_g) AS guess,
+       duckboost_train_raw(body_mass_g, struct_pack(
+         species := species, bill_length_mm := bill_length_mm,
+         bill_depth_mm := bill_depth_mm, flipper_length_mm := flipper_length_mm
+       ), MAP {
+         'numeric_imputation':'median', 'n_estimators':'30', 'max_depth':'3',
+         'learning_rate':'0.1', 'seed':'42'
+       }) AS model
+FROM samples WHERE split = 'train';
 """
-
-print("```sql", raw_fit.strip(), "```", sep=chr(10))
-stored = parse_json_sets(run_sql(raw_fit + "SELECT model FROM models;", json_output=True))[-1][0]["model"]
-fields = {f["name"]: f for f in json.loads(stored)["features"]}
-plans = ", ".join(fields["plan_type"]["levels"])
-print(f"The saved plan dictionary contains {plans}. The fitted tenure median is "
-      f"{fields['tenure_months']['median']:g} months.")
+show(fit + """
+SELECT model::JSON->'features'->0->'levels' AS species_names,
+       model::JSON->'features'->3->'median' AS flipper_median_mm
+FROM fit;
+""", setup=setup)
 ```
 
-Numeric inputs pass through as doubles. With `numeric_imputation = 'median'`, SQL `NULL`, NaN and infinities take the median of the finite training observations. If a feature has no finite training observations, the model uses the tree's missing direction. The default `'none'` sends missing numeric values directly to that branch. A `VARCHAR` feature uses a byte-sorted dictionary fitted on training rows. A missing string or an unfamiliar category also follows the tree's missing direction.
+DuckDB counts JSON array positions from zero, so the fourth field is at position 3. All the training birds have measurements. If a future bird lacks a flipper measurement, this model can use its stored median of **197 mm**. With the default `'none'`, the trees decide where a missing measurement goes at each split. Missing or unfamiliar species also follow the learned missing direction.
 
-Score a table row directly. Duckboost matches field names case-insensitively, permits extra fields such as `id`, and checks the saved DuckDB type for each required field. The table below reorders the model inputs and includes both a new plan and missing measurements.
+### Score the test birds {#a-complete-example}
+
+The input fields can appear in a different order. Keep their names and DuckDB types the same. The extra fields in the row are ignored. Compare the average miss in grams (MAE) against guessing the training median. Lower is better.
 
 ```{python}
 #| echo: false
 #| output: asis
-raw_score = """
-CREATE TABLE new_accounts AS SELECT * FROM (VALUES
-  (701,  5::DOUBLE, 6, 'pro'),
-  (412, NULL::DOUBLE, 4, 'trial'),
-  (930, 15::DOUBLE, NULL, NULL)
-) AS accounts(id, usage_30d, tenure_months, plan_type);
+score = """
+CREATE TEMP TABLE held_out AS
+SELECT row_number() OVER () AS id, flipper_length_mm, species,
+       bill_length_mm, bill_depth_mm, body_mass_g
+FROM samples WHERE split = 'test';
 """
-native_query = """
-SELECT a.id, duckboost_predict_raw(m.model, a) AS prediction
-FROM new_accounts a, models m ORDER BY id;
-"""
-show(raw_score + native_query, setup=raw_fit)
+show(score + """
+SELECT count(*) AS birds,
+       round(avg(abs(body_mass_g - guess)), 1) AS baseline_mae_g,
+       round(avg(abs(body_mass_g - duckboost_predict_raw(model, h))), 1) AS model_mae_g
+FROM held_out h CROSS JOIN fit;
+""", setup=setup + fit)
 ```
 
-Generate a query for the raw scoring table. The SQL includes the fitted preprocessing and tree splits. Keeping `id` lets the caller join predictions back to the original rows.
+### Export the preprocessing too
+
+The named-column model missed by about **231 g** on average. To reuse it outside duckboost, `duckboost_to_sql_raw` generates SQL containing the dictionary, medians and trees. Check every exported prediction against the original model by ID. For independent verification in another DuckDB session, follow [Train, predict and export SQL](train-predict-export.qmd).
 
 ```{python}
 #| echo: false
 #| output: asis
-export_query = """
-SELECT duckboost_to_sql_raw(model, 'new_accounts', MAP {'keep_columns':'id'}) AS sql
-FROM models;
-"""
-print("```sql", export_query.strip(), "```", sep=chr(10))
-native, exported = parse_json_sets(run_sql(raw_fit + raw_score + native_query + export_query, json_output=True))
-plain_query = exported[0]["sql"]
-plain = parse_json_sets(run_sql(raw_score + plain_query, json_output=True))[-1]
-native_by_id = {row["id"]: row["prediction"] for row in native}
-plain_by_id = {row["id"]: row["prediction"] for row in plain}
-assert native_by_id.keys() == plain_by_id.keys()
-max_difference = max(abs(native_by_id[k] - plain_by_id[k]) for k in native_by_id)
-assert max_difference < 1e-12
-print(f"A fresh DuckDB process scored {len(plain)} raw rows from the generated SQL. "
-      f"The largest absolute difference from native predictions matched by ID was {max_difference:g}.")
+show("""
+SET VARIABLE score_sql = (
+  SELECT duckboost_to_sql_raw(model, 'held_out', MAP {'keep_columns':'id'})
+  FROM fit
+);
+
+WITH exported AS (FROM query(getvariable('score_sql')))
+SELECT count(*) AS rows_checked, count(DISTINCT h.id) AS original_ids,
+       countif(h.id IS NOT NULL AND
+               abs(prediction - duckboost_predict_raw(model, h)) <= 1e-8) AS matches
+FROM held_out h FULL JOIN exported USING (id) CROSS JOIN fit;
+""", setup=setup + fit + score)
 ```
+
+## Prepare columns yourself {#preprocessing}
+
+If you use `duckboost_train` with a numeric list, a category can become a set of yes/no columns. This is called **one-hot encoding**. Learn the list of names from training rows only, then reuse it in the same order. Individual entries in a numeric feature list can be `NULL`.
+
+```{python}
+#| echo: false
+#| output: asis
+show("""
+CREATE TEMP TABLE prep AS
+SELECT duckboost_levels(species) AS names, median(flipper_length_mm) AS typical_mm
+FROM samples WHERE split = 'train';
+
+SELECT DISTINCT species,
+       duckboost_dummy(species, names, one_hot := true) AS flags,
+       duckboost_integer(species, names) AS code
+FROM samples CROSS JOIN prep ORDER BY species;
+
+SELECT duckboost_dummy_names('species', names, one_hot := true) AS columns
+FROM prep;
+""", setup=setup)
+```
+
+Use `coalesce(flipper_length_mm, typical_mm)` to fill a missing measurement. Combine numeric features and flags with `list_concat`. Save the `prep` table with the positional model.
+
+- `duckboost_dummy` normally drops the first flag. With `one_hot := true`, each known species gets a flag and an unknown or missing species gets all zeros.
+- `duckboost_integer` uses one number per species, starting at 1. Zero signals a missing or unseen value. [Mark the code as categorical](native-trainer.qmd) for species with no natural order.
+- To pool uncommon categories, learn `duckboost_levels(species, min_count := 10)` on the training set and pass the result to `duckboost_other`. Include the pooled category when defining the final list of flags.

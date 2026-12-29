@@ -1,41 +1,28 @@
 # duckboost <img src="site/images/duckboost-hex.png" align="right" height="138" alt="duckboost hex sticker with a golden duck on teal water" />
 
-Experimental DuckDB extension for **SQL-native gradient boosting**: train dependency-free histogram gradient-boosted decision trees (“GBDT”) inside DuckDB (`backend = 'native'`), evaluate and inspect in SQL, export pure SQL for orbital-style inference, and optionally import XGBoost / LightGBM / CatBoost dumps when you need their full toolbox.
+Train a model inside **DuckDB 2.0.1 LTS** and save a SQL query that makes predictions in plain DuckDB. The built-in trainer fits gradient-boosted decision trees for regression and classification. You can also import XGBoost, LightGBM and CatBoost models.
 
-**Documentation:** <https://javorraca.github.io/duckboost/> · [Getting started](https://javorraca.github.io/duckboost/getting-started.html) · [Use with an agent](https://javorraca.github.io/duckboost/agents.html) · [Native trainer vignette](https://javorraca.github.io/duckboost/vignettes/native-trainer.html) · [Changelog](CHANGELOG.md)
-
-Standalone [extension-template](https://github.com/duckdb/extension-template) repository targeting **DuckDB 2.0.1 LTS**. DuckDB 1.x clients cannot load it. Listed on [Community Extensions](https://duckdb.org/community_extensions/extensions/duckboost).
+[Website](https://javorraca.github.io/duckboost/) · [First model](https://javorraca.github.io/duckboost/getting-started.html) · [Plugin](https://javorraca.github.io/duckboost/plugin.html) · [SQL reference](https://javorraca.github.io/duckboost/reference.html) · [Changelog](CHANGELOG.md)
 
 ## Ask an agent
 
-Paste this into an agent that can run DuckDB. The demo uses simulated trips and needs no data files.
-
 ```text
 Read https://javorraca.github.io/duckboost/AGENTS.md
-Check my DuckDB setup, then try the delivery examples.
-How far off are the time estimates? How many late trips did we miss?
+Check my DuckDB setup, then try the two penguin examples.
+How far off are the weight estimates? How many Gentoos did we miss?
 ```
 
-In a checkout, say `Read AGENTS.md`. The [guide](AGENTS.md) works with duckboost 0.1.1. The [optional plugin](https://github.com/JavOrraca/duckboost-plugin) adds setup, regression, classification and SQL export skills. [Install them in ChatGPT, Claude Cowork, Claude Code or Codex](https://javorraca.github.io/duckboost/plugin.html).
+In this checkout say `Read AGENTS.md`. The [guide](AGENTS.md) uses the [bundled penguins CSV](data/penguins.csv) and works with duckboost 0.1.1 or later. The [optional plugin](https://github.com/JavOrraca/duckboost-plugin) provides six skills for setup, data preparation, regression, classification, tuning and SQL export. [Install them in ChatGPT, Claude Cowork, Claude Code or Codex](https://javorraca.github.io/duckboost/plugin.html).
 
-**duckboost 0.2.0** also works offline. After `LOAD duckboost;`, run `SELECT duckboost_agent_guide();` to fetch the Markdown bundled with that build. For the full text in the CLI use the command below. Installing or loading duckboost leaves your agent configuration alone.
+Since 0.2.0 you can also read the installed guide offline. Version 0.2.1 includes the penguin walkthrough. Use the CLI command below for the full text. The CSV is separate.
 
 ```sh
 duckdb -bail -list -noheader -c 'LOAD duckboost; SELECT duckboost_agent_guide();'
 ```
 
-## Motivation
-
-[Orbital](https://posit-dev.github.io/orbital/) converts trained sklearn / tidymodels pipelines into SQL so scoring needs no Python runtime. `duckboost` brings a similar loop fully into DuckDB:
-
-1. **Train** with the built-in native histogram trainer (or an optional vendor backend / imported dump)
-2. **Evaluate** fit quality and feature importance in SQL
-3. **Export** model trees to DuckDB SQL (`CASE WHEN` ensembles, optional `separate_trees`)
-4. **Score** with either `duckboost_predict` or the exported SQL (no extension required at inference time)
-
 ## Try it
 
-On a stock DuckDB 2.0.1 client, the community install picks up the version deployed for your platform. Check both version fields. The interval and raw-column examples require duckboost 0.1.0 or later.
+Install once from [Community Extensions](https://duckdb.org/community_extensions/extensions/duckboost). Load the extension in each new DuckDB 2.0.1 session. Check which version is available for your platform. A 1.x client cannot load this build.
 
 ```sql
 INSTALL duckboost FROM community;
@@ -44,72 +31,52 @@ SELECT version() AS engine, extension_version FROM duckdb_extensions()
 WHERE extension_name = 'duckboost' AND loaded;
 ```
 
-Then train a first model (HTTPS CSV; `httpfs` autoloads):
+How heavy is a penguin? Use three measurements to estimate mass in grams. Each row is one bird. Two birds have no recorded mass. Put 69 of the remaining 342 aside for testing. The HTTPS URL uses DuckDB’s `httpfs` extension. In a checkout use `'data/penguins.csv'` offline.
 
 ```sql
-CREATE TABLE penguins AS
-SELECT
-	body_mass_g::DOUBLE AS body_mass_g,
-	[bill_length_mm, bill_depth_mm, flipper_length_mm, (sex = 'male')::DOUBLE] AS features
-FROM read_csv(
-	'https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv',
-	nullstr = 'NA'
-)
-WHERE body_mass_g IS NOT NULL
-	AND bill_length_mm IS NOT NULL
-	AND sex IS NOT NULL;
+CREATE TEMP TABLE birds AS
+SELECT species, bill_length_mm, bill_depth_mm, flipper_length_mm, body_mass_g
+FROM read_csv('https://raw.githubusercontent.com/JavOrraca/duckboost/main/data/penguins.csv', nullstr = 'NA')
+WHERE body_mass_g IS NOT NULL;
 
-CREATE TABLE models AS
-SELECT duckboost_train(
-	body_mass_g, features,
-	MAP {
-		'backend': 'native',
-		'n_estimators': '40',
-		'max_depth': '3',
-		'learning_rate': '0.15',
-		'feature_names': 'bill_length_mm,bill_depth_mm,flipper_length_mm,male'
-	}
-) AS model
-FROM penguins;
+CREATE TEMP TABLE samples AS
+FROM duckboost_initial_split('birds', prop := 0.8, strata := species, seed := 42);
 
-SELECT round(duckboost_evaluate_agg(
-	model, body_mass_g, features, MAP {'metric': 'rmse'}
-), 1) AS rmse_g
-FROM models, penguins;
+CREATE TEMP VIEW measured AS
+SELECT *, [bill_length_mm, bill_depth_mm, flipper_length_mm] AS features
+FROM samples;
+
+CREATE TEMP TABLE mass_fit AS
+SELECT median(body_mass_g) AS guess,
+       duckboost_train(body_mass_g, features, MAP {
+         'task':'regression', 'n_estimators':'30', 'max_depth':'3',
+         'learning_rate':'0.1', 'seed':'42'
+       }) AS model
+FROM measured WHERE split = 'train';
+
+SELECT count(*) AS test_birds,
+       round(avg(abs(body_mass_g - guess)), 1) AS baseline_mae_g,
+       round(avg(abs(body_mass_g - duckboost_predict(model, features))), 1) AS model_mae_g
+FROM measured CROSS JOIN mass_fit WHERE split = 'test';
 ```
 
-More detail: [Getting started](https://javorraca.github.io/duckboost/getting-started.html).
+Mean absolute error (MAE) is the average miss in grams. **Lower is better.** Always guessing the middle weight of the training birds misses by 708.7 g on average. The model misses by 256.0 g on these same test birds.
 
-### Save a model that accepts raw columns
+### What would you like to try next?
 
-The same named fields can appear in a different order at scoring time. The saved JSON includes the training dictionary, optional numeric medians and the trees.
-
-```sql
-CREATE TABLE customer_fit AS
-SELECT duckboost_train_raw(y, struct_pack(plan_type := plan_type, tenure := tenure),
-                           MAP {'numeric_imputation':'median'}) AS model
-FROM (VALUES (1.0,'basic',2), (4.0,'pro',12), (1.5,'basic',NULL)) t(y,plan_type,tenure);
-
-CREATE TABLE customers AS SELECT 7 AS id, 6 AS tenure, 'new plan' AS plan_type;
-SELECT id, duckboost_predict_raw(model, struct_pack(tenure := tenure, plan_type := plan_type))
-FROM customer_fit, customers;
-SELECT duckboost_to_sql_raw(model, 'customers', MAP {'keep_columns':'id'}) FROM customer_fit;
-```
-
-For uncertainty estimates, use three quantile fits and a separate calibration set. Save the result of `duckboost_calibrate_interval` and export all three predictions with `duckboost_interval_to_sql`. [Prediction intervals](https://javorraca.github.io/duckboost/vignettes/prediction-intervals.html)
-
-[Compare interval widths at matched coverage](https://javorraca.github.io/duckboost/vignettes/prediction-intervals.html#matched-coverage) against a grouped median. The [standalone SQL](site/examples/interval-widths.sql) reports the effect of calibration on a test set, then compares widths at the same observed coverage. Use the second result for analysis only. From the repository root, run the example in a fresh session with duckboost installed.
-
-```sh
-duckdb -bail < site/examples/interval-widths.sql
-```
+- [Identify Gentoos or predict all three species](https://javorraca.github.io/duckboost/vignettes/datasets.html) with the same measurements.
+- [Prepare raw columns](https://javorraca.github.io/duckboost/vignettes/split-and-preprocess.html) and save training medians and category dictionaries with the model.
+- [Compare settings](https://javorraca.github.io/duckboost/vignettes/tuning.html) on a separate validation sample. See the error, actual tree count and exported SQL size together.
+- [Save one SQL file](https://javorraca.github.io/duckboost/vignettes/workflow.html) to clean and score the next batch without installing duckboost there.
+- [Estimate a range of weights](https://javorraca.github.io/duckboost/vignettes/prediction-intervals.html#matched-coverage) with three quantile fits and separate calibration rows. See the [standalone SQL](site/examples/interval-widths.sql).
+- [Classify support tickets](https://javorraca.github.io/duckboost/vignettes/support-tickets-text.html) with quackformers and duckboost.
 
 ### Build from source (optional)
 
 For contributors or custom builds you need `git`, a C++17 compiler, `cmake`, and `make` (optional: `ninja`):
 
 ```bash
-git clone --branch v0.2.0 --recurse-submodules https://github.com/JavOrraca/duckboost.git
+git clone --branch v0.2.1 --recurse-submodules https://github.com/JavOrraca/duckboost.git
 cd duckboost
 make
 ./build/release/duckdb -unsigned
@@ -124,153 +91,27 @@ Offline CSV: `read_csv('data/penguins.csv', nullstr = 'NA')`. Descriptor / repub
 
 ## SQL API
 
-```sql
-LOAD duckboost;
-
--- Available backends
-SELECT * FROM duckboost_backends();
-
--- Train (native histogram GBDT; 'reference' remains a compatible alias)
-CREATE TABLE models AS
-SELECT duckboost_train(
-	y,
-	[x1, x2],
-	MAP {
-		'backend': 'native',
-		'task': 'regression',
-		'n_estimators': '20',
-		'max_depth': '3',
-		'learning_rate': '0.1',
-		'feature_names': 'x1,x2'
-	}
-) AS model
-FROM train;
-
--- In-process predict
-SELECT duckboost_predict(model, [x1, x2]) FROM models, test;
-
--- Dataset-level metrics
-SELECT duckboost_evaluate_agg(model, y, [x1, x2], MAP {'metric': 'rmse'})
-FROM models, test;
-
--- Orbital-style SQL export (trees as separate columns for DuckDB parallelism).
--- Literals use e0 so DuckDB binds them as DOUBLE, not DECIMAL.
-SELECT duckboost_to_sql(
-	model,
-	'test',
-	['x1', 'x2'],
-	MAP {'separate_trees': 'true', 'prediction_alias': 'pred'}
-) FROM models;
-
--- Import a vendor dump trained outside DuckDB
-SELECT duckboost_import('xgboost', xgb_dump_json, MAP {'task': 'binary', 'base_score': '0.0'});
-SELECT duckboost_import('lightgbm', lgb_model_txt);
-SELECT duckboost_import('catboost', catboost_model_json);
-
--- Table macros (query_table wrappers; pass table names as VARCHAR literals)
-CREATE TABLE models AS
-FROM duckboost_fit('train', y, [x1, x2], options := MAP {'n_estimators': '20', 'feature_names': 'x1,x2'});
-
-SELECT * FROM duckboost_score((SELECT model FROM models), 'test', [x1, x2]);
-
--- Multiclass: labels are class indices 0 .. n_classes - 1 (n_classes inferred, or set 'n_classes')
-CREATE TABLE mc_models AS
-SELECT duckboost_train(label, features, MAP {'task': 'multiclass', 'n_estimators': '20'}) AS model
-FROM mc_train;
-
--- predict returns argmax class index; predict_proba returns softmax LIST
-SELECT duckboost_predict(model, features), duckboost_predict_proba(model, features) FROM mc_models, mc_test;
-
--- Robust and asymmetric regression losses (reference backend)
-SELECT duckboost_train(y, features, MAP {'objective': 'absolute_error'}) AS mae_model FROM train;
-SELECT duckboost_train(
-	y, features, MAP {'objective': 'quantile', 'quantile_alpha': '0.9'}
-) AS q90_model FROM train;
-SELECT duckboost_train(
-	y, features, MAP {'objective': 'expectile', 'tau': '0.9'}
-) AS e90_model FROM train;
-
--- Loss-guided (leaf-wise) growth spends a fixed leaf budget on the best available split
-SELECT duckboost_train(
-	y, features, MAP {'growth_policy': 'lossguide', 'max_leaves': '31'}
-) AS leafwise_model FROM train;
-
--- Oblivious / symmetric trees share one split per depth (CatBoost-style)
-SELECT duckboost_train(
-	y, features, MAP {'growth_policy': 'oblivious', 'max_depth': '4'}
-) AS oblivious_model FROM train;
-
--- Sample weights / class_weight, early stopping, and feature importance
-SELECT duckboost_train(y, features, weight, MAP {
-	'task': 'binary',
-	'class_weight': 'balanced',
-	'n_estimators': '50',
-	'early_stopping_rounds': '5',
-	'validation_fraction': '0.2',
-	'reg_lambda': '1.0',
-	'seed': '42'
-}) AS model FROM train;
-
--- Or pass an external validation mask (e.g. from duckboost_initial_validation_split)
-SELECT duckboost_train(
-	y, features, split = 'validation',
-	MAP {'early_stopping_rounds': '5', 'n_estimators': '50', 'seed': '42'}
-) AS model
-FROM data
-WHERE split IN ('train', 'validation');
-
-SET VARIABLE trained_model = (SELECT model FROM models);
-SELECT * FROM duckboost_importance(getvariable('trained_model'));
-```
-
-Feature `NULL`s are treated as missing (NaN): the reference trainer learns an XGBoost-style `default_left` direction per split, and `duckboost_to_sql` emits matching `IS NULL OR isnan(...)` branches.
-
-### Example datasets
-
-Site examples prefer public HTTPS CSVs. For offline SQL from a checkout, [`data/`](data/) still has thin copies:
+The [SQL reference](https://javorraca.github.io/duckboost/reference.html) has signatures, options and runnable examples. For a first export, continue in the session above. Keep the measurements in training order. Run the returned query against an `incoming` table with one unique ID and those three columns.
 
 ```sql
-LOAD duckboost;
-CREATE TABLE iris AS FROM read_csv('data/iris.csv');                          -- 150 rows
-CREATE TABLE penguins AS FROM read_csv('data/penguins.csv', nullstr = 'NA');  -- 344 rows
-
--- Binary: is a (non-setosa) iris virginica?
-CREATE TABLE iris_binary AS
-SELECT (species = 'virginica')::DOUBLE AS y,
-       [sepal_length, sepal_width, petal_length, petal_width] AS features
-FROM iris WHERE species <> 'setosa';
-
-SELECT duckboost_evaluate_agg(model, y, features, MAP {'metric': 'accuracy'})
-FROM (SELECT duckboost_train(y, features, MAP {'task': 'binary'}) AS model FROM iris_binary), iris_binary;
+SELECT duckboost_to_sql(model, 'incoming',
+         ['bill_length_mm', 'bill_depth_mm', 'flipper_length_mm'],
+         MAP {'keep_columns':'id'})
+FROM mass_fit;
 ```
 
-The [example datasets vignette](https://javorraca.github.io/duckboost/vignettes/datasets.html) walks through train/validation/test splits, one-hot encoding, regression, binary classification, and a SQL grid search on both files.
+Only the generated scoring query runs in plain DuckDB. Keep long output in a variable or fetch the entire string in your client. [Verify the exported predictions by ID](https://javorraca.github.io/duckboost/vignettes/train-predict-export.html) before deploying.
 
-### Splitting and preprocessing
-
-Small macros borrow the ideas (not the code) of tidymodels' rsample and recipes:
-
-```sql
--- Split: adds split = 'train' | 'test' (or 'train' | 'validation' | 'test'), or fold = 1 .. v
-CREATE TABLE penguins_split AS
-FROM duckboost_initial_split('penguins', prop := 0.75, strata := species, seed := 42);
-FROM duckboost_initial_validation_split('penguins', prop := [0.6, 0.2], strata := species);
-FROM duckboost_vfold('penguins_train', v := 5, strata := species);
-
--- Preprocess: learn values on training rows only ("prep") ...
-CREATE TABLE prep AS
-SELECT median(bill_length_mm) AS bill_length_mm, duckboost_levels(island) AS island_levels
-FROM penguins_split WHERE split = 'train';
-
--- ... then apply them to every row ("bake")
-SELECT list_concat(
-         [coalesce(s.bill_length_mm, p.bill_length_mm)],
-         duckboost_dummy(s.island, p.island_levels, one_hot := true)) AS features,
-       duckboost_dummy_names('island', p.island_levels, one_hot := true) AS island_names
-FROM penguins_split s, prep p;
-```
-
-Also `duckboost_integer(x, levels)` (integer encoding) and `duckboost_other(x, levels)` (pool rare levels). The [splitting and preprocessing vignette](https://javorraca.github.io/duckboost/vignettes/split-and-preprocess.html) explains train/test versus train/validation/test versus cross-validation, and walks through a complete example.
+| Goal | Functions |
+| --- | --- |
+| Reserve test and validation rows | `duckboost_initial_split`, `duckboost_initial_validation_split`, `duckboost_vfold` |
+| Encode categories using training data | `duckboost_levels`, `duckboost_dummy`, `duckboost_dummy_names`, `duckboost_integer`, `duckboost_other` |
+| Fit and predict with numeric lists | `duckboost_train`, `duckboost_predict`, `duckboost_predict_proba`, `duckboost_fit`, `duckboost_score` |
+| Use named columns and fitted preprocessing | `duckboost_train_raw`, `duckboost_predict_raw`, `duckboost_to_sql_raw` |
+| Check errors and inspect splits | `duckboost_evaluate`, `duckboost_evaluate_agg`, `duckboost_importance` |
+| Estimate ranges | `duckboost_calibrate_interval`, `duckboost_predict_interval`, `duckboost_interval_to_sql` |
+| Move a model | `duckboost_import`, `duckboost_to_sql` |
+| Check your installation | `duckboost_backends`, `duckboost_build_info`, `duckboost_agent_guide` |
 
 ### Backends
 
