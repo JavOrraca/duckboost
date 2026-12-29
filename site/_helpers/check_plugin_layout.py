@@ -1,0 +1,70 @@
+"""Check rendered text geometry, including wrap inside a label that fits the page."""
+
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+import shutil
+import sys
+
+from playwright.sync_api import sync_playwright
+
+
+class QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+def check(page, width):
+    page.evaluate("document.fonts.ready")
+    names = page.locator('#skills a[href$="/SKILL.md"]')
+    assert names.count() == 6
+    for link in names.all():
+        # A range measures the text lines even if the link is an inline block.
+        lines = link.evaluate("""el => {
+            const text = document.createRange();
+            text.selectNodeContents(el);
+            return new Set([...text.getClientRects()].map(r => Math.round(r.top))).size;
+        }""")
+        assert lines == 1, (width, link.inner_text(), lines)
+    if width <= 430:
+        assert page.locator("#skills dt").count() == 6
+        assert page.locator("#skills dt").evaluate_all("""terms => terms.every(term =>
+            term.nextElementSibling.getBoundingClientRect().top >= term.getBoundingClientRect().bottom - 1
+        )"""), f"Prompts must sit below skill names at {width}px"
+    tabs = page.get_by_role("tab")
+    assert tabs.count() == 4
+    for tab in tabs.all():
+        tab.click()
+        assert tab.get_attribute("aria-selected") == "true"
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        overflow = page.locator(".skill-downloads a, .nav-tabs, .navbar-nav, #skills dd").evaluate_all(
+            "els => els.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.innerText)"
+        )
+        assert not overflow, (width, overflow)
+    tabs.first.click()
+
+
+def main():
+    root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "_site"
+    chrome = shutil.which("google-chrome") or shutil.which("chromium")
+    handler = partial(QuietHandler, directory=root)
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as pw:
+        Thread(target=server.serve_forever, daemon=True).start()
+        browser = pw.chromium.launch(executable_path=chrome)
+        for width in (1440, 1024, 768, 430, 390, 375, 320):
+            page = browser.new_page(viewport={"width": width, "height": 844},
+                                    is_mobile=width <= 430, has_touch=width <= 430)
+            page.goto(f"http://127.0.0.1:{server.server_port}/plugin.html")
+            check(page, width)
+            page.locator(".quarto-color-scheme-toggle").first.click()
+            page.wait_for_selector("body.quarto-dark")
+            check(page, width)
+            print(f"Plugin labels, prompts, tabs and navigation passed at {width}px.")
+            page.close()
+        browser.close()
+        server.shutdown()
+
+
+if __name__ == "__main__":
+    main()

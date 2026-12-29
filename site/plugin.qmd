@@ -80,31 +80,42 @@ Check that **duckboost** is enabled, then start a new Codex session in your proj
 The skills guide your agent. To measure results, it needs access to **DuckDB 2.0.1 LTS** with the [duckboost extension](getting-started.qmd#install-and-load). The optional tuning and export scripts use Python 3.10+ and the DuckDB CLI. In a chat without that access, ask for SQL to run locally.
 
 ```markdown
-Check my DuckDB setup. Ask before installing anything.
-Use the bundled penguins to estimate body mass from bill and
-flipper measurements, island and sex. Explain the error in grams
-compared with a simple guess. Show me a small preview of how
-tuning changes the error and SQL size. Let me choose before testing.
+Check my DuckDB setup. Ask before installing anything. Use the penguins to estimate weight from bill and flipper measurements, island and sex. Show me how tuning affects error in grams and SQL size. Let me choose before testing.
 ```
 
 Next, ask “Save one query for the next batch and check it against the fitted model.” See [measured tuning results](vignettes/tuning.qmd) and [score new birds](vignettes/workflow.qmd). For an alternative first session with three measurements and fixed settings, attach [AGENTS.md](AGENTS.md){download="AGENTS.md"} and follow [the agent walkthrough](agents.qmd).
 
 ## Choose a skill {#skills}
 
-Ask in your own words or name a skill. Each link opens its instructions in the plugin repository.
+Try a prompt below or follow a skill’s link to read its instructions on GitHub.
 
-| Skill | What to ask |
-| --- | --- |
-| [Setup](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-setup/SKILL.md) | Can my DuckDB session train a model? Check before changing anything. |
-| [Prepare](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-prepare/SKILL.md) | Find blank cells and missing weights. Show what you would clean. Should each bird stay on one row? |
-| [Regression](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-regression/SKILL.md) | Train a model to estimate weight. Does it beat guessing the middle weight? |
-| [Classification](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-classification/SKILL.md) | Train a model to spot Gentoos. How many do we miss if we use a 50% cutoff? |
-| [Tune](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-tune/SKILL.md) | Is a larger model worth it? Compare the error, tree count and SQL size on the same validation birds. |
-| [SQL export](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-export/SKILL.md) | Give me a single SQL file with cleaning, the fitted model and the final decision. Check the scores in a fresh session. |
+::: {.skill-prompts}
+[Setup](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-setup/SKILL.md)
+:   Can I train a model in this DuckDB session? Check before installing anything.
+
+[Prepare](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-prepare/SKILL.md)
+:   Which birds have missing measurements? Show me how you’d clean the data.
+
+[Regression](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-regression/SKILL.md)
+:   Estimate each bird’s weight. How far off are we in grams?
+
+[Classification](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-classification/SKILL.md)
+:   Identify Gentoos. How many do we miss at a 50% cutoff?
+
+[Tune](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-tune/SKILL.md)
+:   Would more trees help? Compare the error and SQL file size.
+
+[SQL export](https://github.com/JavOrraca/duckboost-plugin/blob/v0.2.1/plugins/duckboost/skills/duckboost-export/SKILL.md)
+:   Save one SQL file for new birds. Check that its predictions match the model’s.
+:::
 
 ### Bring your own spreadsheet
 
-Say what one row represents, which answer you want and when you will use it. The preparation skill helps inspect a local CSV or Excel sheet, check units and whitespace, and reshape month columns into rows when each prediction belongs to one month. Ask to see the proposed changes and row counts first. Keep the source unchanged. For forecasts, keep later months aside instead of randomly mixing dates.
+Tell the agent what each row represents, what you want to predict and when you’ll need the answer. For example, you can ask it to inspect a CSV or Excel file before training.
+
+> Find blank cells and check the units. Should the month columns become rows? Show me a few examples and the row counts before and after. Keep the original file unchanged.
+
+For forecasts, reserve later months for testing so the model only learns from the past.
 
 ## Source and updates {#source}
 

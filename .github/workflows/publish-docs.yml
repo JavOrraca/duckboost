@@ -112,6 +112,9 @@ jobs:
       - name: Render Quarto project
         run: quarto render site
 
+      - name: Check desktop and mobile plugin layouts
+        run: python site/_helpers/check_plugin_layout.py
+
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
