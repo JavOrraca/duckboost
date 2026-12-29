@@ -123,6 +123,11 @@ main.content .table {
   --bs-table-bg: transparent;
   --bs-table-color: #{$body-color};
   --bs-table-border-color: #{$border-color};
+  // Let columns size to whole words and SQL identifiers before wrapping.
+  :is(th, td), :is(th, td) a, :is(th, td) code:not(.sourceCode) {
+    overflow-wrap: normal;
+    word-break: normal;
+  }
   margin-block: 1.1rem 1.5rem;
   line-height: 1.4;
   th { color: $body-emphasis-color; background: $guide-panel; }
@@ -179,7 +184,7 @@ main.content .table {
   #quarto-header .navbar .nav-link { font-size: .81rem; }
 }
 
-@include media-breakpoint-down(sm) {
+@include media-breakpoint-down(xl) {
   main.content .table { display: block; overflow-x: auto; }
 }
 
@@ -257,7 +262,11 @@ main.content .window-comparison {
 }
 
 // Client-specific instructions and individual skill downloads.
-body.plugin-page main.content pre.sourceCode code.sourceCode > span { overflow-wrap: anywhere; }
+body.plugin-page {
+  #title-block-header .title { margin-bottom: .8rem; }
+  main.content blockquote { color: $body-color; border-left-color: $toc-active-border; }
+  main.content pre.sourceCode code.sourceCode > span { overflow-wrap: anywhere; }
+}
 main.content .plugin-install {
   .nav-link {
     padding: .65rem clamp(.55rem, 1.4vw, 1rem);
@@ -296,6 +305,32 @@ main.content .plugin-install {
       font-size: .9rem;
       &::after { display: block; content: "ZIP ↓"; font: .75rem/1.5 $font-family-monospace; }
     }
+  }
+}
+
+// The longest skill name determines the label column. Stack each pair
+// when the content area itself is narrow, including at high browser zoom.
+main.content .skill-prompts {
+  container-type: inline-size;
+  dl {
+    margin: 0 0 1.6rem;
+    border-bottom: 1px solid $border-color;
+  }
+  dt, dd { margin: 0; line-height: 1.5; }
+  dt { border-top: 1px solid $border-color; }
+  dt a {
+    display: inline-block;
+    font-weight: 700;
+    white-space: nowrap;
+    padding: .75rem 0 .35rem;
+  }
+  dd { padding-bottom: .9rem; text-wrap: pretty; }
+  dd > :last-child { margin-bottom: 0; }
+  @container (min-width: 33rem) {
+    dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
+    dt { padding-right: 2rem; }
+    dt a, dd { padding-block: .9rem; }
+    dd { border-top: 1px solid $border-color; }
   }
 }
 

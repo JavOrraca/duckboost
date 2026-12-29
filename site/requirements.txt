@@ -3,3 +3,6 @@ jupyter
 nbformat
 nbclient
 ipykernel
+
+# Browser checks use Chrome supplied by the GitHub runner.
+playwright>=1.48,<2
