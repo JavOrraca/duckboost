@@ -51,7 +51,7 @@ SET VARIABLE q = (SELECT duckboost_to_sql(reg,'incoming',['x'],MAP {
 
 query I
 SELECT count(*) = 3 AND bool_and(__duckboost_base=900 AND __duckboost_tree_0=901 AND __duckboost_row=904
-                                AND __duckboost_prediction=905 AND "my score"=duckboost_predict(reg,[x]))
+                                AND __duckboost_prediction=905 AND abs("my score"-duckboost_predict(reg,[x]))<1e-12)
 FROM query(getvariable('q')), fits;
 ----
 true
@@ -73,7 +73,7 @@ SET VARIABLE q = (SELECT duckboost_to_sql({fit},'incoming',['x'],MAP {
 
 query I
 SELECT count(*)=3 AND bool_and(__duckboost_score_0=902 AND __duckboost_probability=903 AND
-    prediction=duckboost_predict({fit},[x]) AND abs(proba_1-duckboost_predict_proba({fit},[x])[2])<1e-12)
+    abs(prediction-duckboost_predict({fit},[x]))<1e-12 AND abs(proba_1-duckboost_predict_proba({fit},[x])[2])<1e-12)
 FROM query(getvariable('q')), fits;
 ----
 true
@@ -128,8 +128,9 @@ ambiguous default feature name
 statement ok
 SET VARIABLE q = duckboost_to_sql(getvariable('old_model'),'incoming',['x','x'],MAP {'keep_columns':'x'});
 
+# Native multiply-add may round once per tree while SQL rounds the product and sum separately.
 query I
-SELECT count(*)=3 AND bool_and(prediction=duckboost_predict(getvariable('old_model'),[x,x]))
+SELECT count(*)=3 AND count(prediction)=3 AND bool_and(abs(prediction-duckboost_predict(getvariable('old_model'),[x,x]))<1e-12)
 FROM query(getvariable('q'));
 ----
 true
