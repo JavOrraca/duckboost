@@ -11,7 +11,7 @@ format:
         </style>
 ---
 
-Give this prompt to an agent that can run DuckDB. It uses the [Palmer penguins CSV](https://raw.githubusercontent.com/JavOrraca/duckboost/main/data/penguins.csv) included in both repositories. You can also attach the file. The [online guide](https://javorraca.github.io/duckboost/AGENTS.md) works with duckboost 0.1.1 or later on DuckDB 2.0.1 LTS.
+Give this prompt to an agent that can run DuckDB. You can try both examples without a plugin. The [online guide](https://javorraca.github.io/duckboost/AGENTS.md) works with duckboost 0.1.1 or later on DuckDB 2.0.1 LTS. It uses the [Palmer penguins CSV](https://raw.githubusercontent.com/JavOrraca/duckboost/main/data/penguins.csv) included with duckboost. You can also attach the file.
 
 ```markdown
 Read https://javorraca.github.io/duckboost/AGENTS.md
@@ -48,14 +48,14 @@ These results describe one small test group. Even a perfect count here cannot gu
 
 ## Go further with the plugin
 
-Try this in a fresh analysis. The plugin uses its own fixed split so the preview, search and final export all agree about which birds to keep for testing.
+[Install the plugin](plugin.qmd#install) in ChatGPT, Claude Cowork, Claude Code or Codex to help your agent clean a file, compare models and save a scoring query.
+
+The [duckboost-plugin repository](https://github.com/JavOrraca/duckboost-plugin) is the definitive source for all six skills, installation commands and releases.
+
+Start a new session and try this prompt. The plugin sets aside its own group of test birds, so compare models within this run.
 
 ```markdown
-Start with the bundled penguins. Inspect blanks and missing weights.
-Predict body mass using bill and flipper measurements, island and sex.
-Before testing, show a small preview of the error in grams, number
-of trees and SQL size. Explain what I would gain by tuning and wait
-for me to choose. Save one query that can score the next batch.
+Start with the bundled penguins. Inspect blanks and missing weights. Predict body mass using bill and flipper measurements, island and sex. Before testing, show a small preview of the error in grams, number of trees and SQL size. Explain what I would gain by tuning and wait for me to choose. Save one query that can score the next batch.
 ```
 
 For your own file, say what each row represents, which answer you want and what you will know when making the prediction. Ask the agent to show any changes it proposes to your data. See [tuning](vignettes/tuning.qmd) and [the saved workflow](vignettes/workflow.qmd).
@@ -68,7 +68,9 @@ For your own file, say what each row represents, which answer you want and what 
 
 ### Read the installed copy offline
 
-**duckboost 0.2.1** includes the penguin guide. Version 0.2.0 includes an earlier example. To check your installation, run this after loading duckboost.
+The offline guide is a snapshot from when the extension was built. **duckboost 0.2.1** includes the penguin examples. Version 0.2.0 includes an earlier example. For current plugin instructions, use the [Plugin page](plugin.qmd#install).
+
+To check your installation, run this after loading duckboost.
 
 ```sql
 SELECT EXISTS (
