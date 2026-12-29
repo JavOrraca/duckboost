@@ -13,11 +13,10 @@ format:
 
 Give this prompt to an agent that can run DuckDB. You can try both examples without a plugin. The [online guide](https://javorraca.github.io/duckboost/AGENTS.md) works with duckboost 0.1.1 or later on DuckDB 2.0.1 LTS. It uses the [Palmer penguins CSV](https://raw.githubusercontent.com/JavOrraca/duckboost/main/data/penguins.csv) included with duckboost. You can also attach the file.
 
-```markdown
-Read https://javorraca.github.io/duckboost/AGENTS.md
-Check my DuckDB setup, then try the two penguin examples.
-How far off are the weight estimates? How many Gentoos did we miss?
-```
+<!-- Let the URL wrap at slashes without inserting spaces into the copied prompt. -->
+<div class="sourceCode">
+<pre class="sourceCode agent-prompt"><code class="sourceCode">First read https://<wbr>javorraca.github.io/<wbr>duckboost/<wbr>AGENTS.md and check my DuckDB setup. Try both penguin examples. How far off are the weight estimates? How many Gentoos did we miss?</code></pre>
+</div>
 
 If you need the extension, ask the agent to install duckboost from DuckDB’s community repository or follow [Install and load](getting-started.qmd#install-and-load). Reading a guide gives an agent instructions. It grants no access to your files or terminal.
 
@@ -54,7 +53,7 @@ The [duckboost-plugin repository](https://github.com/JavOrraca/duckboost-plugin)
 
 Start a new session and try this prompt. The plugin sets aside its own group of test birds, so compare models within this run.
 
-```markdown
+```{.markdown .agent-prompt}
 Start with the bundled penguins. Inspect blanks and missing weights. Predict body mass using bill and flipper measurements, island and sex. Before testing, show a small preview of the error in grams, number of trees and SQL size. Explain what I would gain by tuning and wait for me to choose. Save one query that can score the next batch.
 ```
 
