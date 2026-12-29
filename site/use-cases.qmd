@@ -82,4 +82,4 @@ All three paths use a common model format. You can use the same scoring and expo
 
 A common pattern: start with `backend = 'native'` to prove the features and SQL pipeline, then switch the backend or import a vendor model once the model must be production-critical. Scoring and `duckboost_to_sql` stay the same.
 
-For a full walkthrough of the native path (categoricals, early stopping, importance, SQL export) and small published benchmarks, see the [Native trainer](vignettes/native-trainer.qmd) vignette.
+Try [categorical features and early stopping](vignettes/native-trainer.qmd), [export scoring SQL and verify it by ID](vignettes/train-predict-export.qmd) or [compare training benchmarks](benchmarks.qmd).

@@ -1,0 +1,94 @@
+# name: test/sql/duckboost/preprocessing_validation.test
+# description: Prevent replaying old split labels and silently reusing sanitized dummy names
+# group: [duckboost]
+
+require duckboost
+
+statement ok
+CREATE TABLE labeled AS SELECT i, 'train' AS "Split", 1 AS "FOLD" FROM range(40) t(i);
+
+statement error
+SELECT split FROM duckboost_initial_split('labeled');
+----
+Duplicate struct entry name "split"
+
+statement error
+CREATE TABLE leak AS FROM duckboost_initial_validation_split('labeled');
+----
+Duplicate struct entry name "split"
+
+statement error
+SELECT fold FROM duckboost_vfold('labeled');
+----
+Duplicate struct entry name "fold"
+
+statement ok
+CREATE VIEW clean AS SELECT * EXCLUDE (split, fold) FROM labeled;
+
+query TI
+SELECT split, count(*) FROM duckboost_initial_validation_split('clean') GROUP BY split ORDER BY split;
+----
+test	8
+train	24
+validation	8
+
+statement ok
+CREATE VIEW internal_names AS SELECT i AS __duckboost_row, i+1 AS __duckboost_rank FROM clean;
+
+query III
+SELECT count(*), count(DISTINCT fold), bool_and(__duckboost_rank = __duckboost_row + 1)
+FROM duckboost_vfold('internal_names', v := 2.0);
+----
+40	2	true
+
+statement error
+SELECT split FROM duckboost_initial_validation_split('clean', prop := [0.6, NULL]);
+----
+summing to less than 1
+
+statement error
+SELECT split FROM duckboost_initial_validation_split('clean', prop := [NULL, 0.2]);
+----
+summing to less than 1
+
+statement error
+SELECT fold FROM duckboost_vfold('clean', v := 2.8);
+----
+an integer
+
+# Use level order and keep any preexisting suffixes unambiguous.
+query TT
+SELECT duckboost_dummy_names('town', ['A-B', 'a B', 'A_B_1'], one_hot := true),
+       duckboost_dummy_names('city', ['drop', '東京', '北京']);
+----
+[town_A_B_1, town_a_B_2, town_A_B_1_3]	[city____1, city____2]
+
+query TT
+SELECT duckboost_dummy_names('city', ['A', 'a', 'B']),
+       duckboost_dummy_names('city', ['A', 'a', 'B'], one_hot := true);
+----
+[city_a, city_B]	[city_A_1, city_a_2, city_B_3]
+
+# Train on the generated names and export with no explicit mapping.
+statement ok
+CREATE TABLE dummies AS
+SELECT x, y, duckboost_dummy(x, ['A B', 'A-B'], one_hot := true) AS flags,
+       duckboost_dummy_names('town', ['A B', 'A-B'], one_hot := true) AS names
+FROM (VALUES ('A B',0), ('A-B',100), ('None',0)) t(x,y);
+
+statement ok
+CREATE TABLE fit AS
+SELECT duckboost_train(y, flags, MAP {'n_estimators':'1','learning_rate':'1',
+       'feature_names':array_to_string(names, ',')}) AS model FROM dummies;
+
+statement ok
+CREATE TABLE incoming AS SELECT x, flags[1] AS town_A_B_1, flags[2] AS town_A_B_2 FROM dummies;
+
+statement ok
+SET VARIABLE scoring = (SELECT duckboost_to_sql(model, 'incoming', []::VARCHAR[], MAP {'keep_columns':'x'}) FROM fit);
+
+query II
+SELECT count(*), bool_and(abs(duckboost_predict(model, flags) - prediction) < 1e-9)
+FROM dummies JOIN query(getvariable('scoring')) USING (x) CROSS JOIN fit;
+----
+3	true

@@ -1,16 +1,15 @@
-"""Repackage the official marketplace ZIP for the two upload forms on plugin.qmd."""
+"""Build the app uploads offline from the marketplace ZIP linked on plugin.qmd."""
 
 import argparse
 from hashlib import sha256
 import io
 from pathlib import Path
-from urllib.request import urlopen
 from zipfile import ZipFile, ZipInfo
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 ARCHIVE = f"duckboost-plugin-{VERSION}"
-URL = f"https://github.com/JavOrraca/duckboost-plugin/releases/download/v{VERSION}/{ARCHIVE}.zip"
-DIGEST = "d08ec69b09a3a8c4d227300d4dc7b869d1d59d82d929de5d6e1cb06a446ab494"
+DIGEST = "934af85ad18c8c01551ac8b9e8f62ca4b1cffd505ee7b5c6ae9eddc2ab2d6721"
+TAR_DIGEST = "5de3eec5f1a213897285f6d6c8c72d9fa06a77731fcfe0e3a0f1660ef125787a"
 OUTPUT = Path(__file__).resolve().parents[1] / "downloads"
 
 
@@ -35,16 +34,15 @@ def package(name, files, check):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--archive", type=Path, help="Use an already downloaded release ZIP")
+    parser.add_argument("--archive", type=Path, default=OUTPUT / f"{ARCHIVE}.zip",
+                        help="Path to the marketplace ZIP")
     parser.add_argument("--check", action="store_true", help="Compare without writing")
     args = parser.parse_args()
-    if args.archive:
-        data = args.archive.read_bytes()
-    else:
-        with urlopen(URL, timeout=30) as response:
-            data = response.read()
+    data = args.archive.read_bytes()
     if sha256(data).hexdigest() != DIGEST:
         raise SystemExit(f"Unexpected SHA-256 for {ARCHIVE}.zip")
+    if sha256((OUTPUT / f"{ARCHIVE}.tar.gz").read_bytes()).hexdigest() != TAR_DIGEST:
+        raise SystemExit(f"Unexpected SHA-256 for {ARCHIVE}.tar.gz")
 
     with ZipFile(io.BytesIO(data)) as source:
         plugin = f"{ARCHIVE}/plugins/duckboost"

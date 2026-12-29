@@ -1,4 +1,4 @@
-"""Exercise the actual 0.2.1 single-skill uploads in isolated directories at render time."""
+"""Exercise the single-skill uploads in isolated directories at render time."""
 
 import base64
 import json
@@ -28,7 +28,9 @@ def run_plugin(skill, script, *args, save=False):
             "flipper_length_mm", "--categorical", "island", "sex", *args,
         ]
         if save:
-            command.extend(["--output", "mass.sql"])
+            pilot = run_plugin("tune", "tune", "--plan", "balanced")
+            (root / "pilot.json").write_text(json.dumps(pilot), encoding="utf-8")
+            command.extend(["--pilot-report", "pilot.json", "--output", "mass.sql"])
         results = json.loads(subprocess.check_output(command, cwd=root))
         if save:
             return results, (root / "mass.sql").read_bytes()
@@ -79,7 +81,7 @@ def compare(runs):
 
 def scoring_example(incoming):
     report, sql = run_plugin("export", "workflow", "--max-depth", "2", save=True)
-    if report["checked_rows"] != 70 or report["sql_bytes"] != len(sql) or report["max_abs_error"] > 1e-8:
+    if not report["pilot_checked"] or report["checked_rows"] != 70 or report["sql_bytes"] != len(sql) or report["max_abs_error"] > 1e-8:
         raise ValueError("Check the saved file and native export verification.")
     result = parse_json_sets(run_sql(incoming + "\n" + sql.decode(), json_output=True))[-1]
     if {r["id"] for r in result} != {"P101", "P102"}:

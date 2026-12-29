@@ -1,4 +1,4 @@
-"""Follow the Agents page to the plugin and check the rendered layouts."""
+"""Check the homepage SQL, agent prompts and rendered plugin layouts."""
 
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -7,12 +7,44 @@ from threading import Thread
 import shutil
 import sys
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
+
+# Support direct invocation as python site/_helpers/check_plugin_layout.py.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _helpers.duckrun import parse_json_sets, run_sql
+from _helpers.plugin_downloads import ARCHIVE, OUTPUT, VERSION
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+
+def check_workbench(page):
+    snippets = []
+    for tab in ("train", "export"):
+        page.locator(f"#workbench-{tab}-tab").tap()
+        page.locator(".workbench-copy").tap()
+        expect(page.locator(".workbench-status")).to_have_text("SQL copied to clipboard.")
+        copied = page.evaluate("navigator.clipboard.readText()")
+        assert copied == page.locator(f"#workbench-{tab} pre code").text_content(), tab
+        snippets.append(copied)
+    # One session preserves the temporary fit. run_sql substitutes the local penguins CSV.
+    results = parse_json_sets(run_sql("\n".join(snippets), json_output=True))
+    assert len(results) == 1 and len(results[0]) == 1, "Expected one homepage prediction."
+    assert round(results[0][0]["prediction"], 1) == 3932.1, results
+    print("Copied and ran the homepage Train and Export SQL.")
+
+
+def check_downloads(page):
+    expected = {f"duckboost-{topic}-{VERSION}.zip" for topic in
+                ("setup", "prepare", "regression", "classification", "tune", "export", "cowork")}
+    expected.update({f"{ARCHIVE}.zip", f"{ARCHIVE}.tar.gz"})
+    links = page.locator('a[href*="downloads/"]').evaluate_all("links => links.map(a => a.href)")
+    assert {url.rsplit("/", 1)[-1] for url in links} == expected, links
+    for url in links:
+        response = page.request.get(url)
+        assert response.ok and response.body() == (OUTPUT / url.rsplit("/", 1)[-1]).read_bytes(), url
 
 
 def check_prompts(page, width, count):
@@ -73,6 +105,8 @@ def main():
                                     is_mobile=width <= 430, has_touch=width <= 430)
             if width == 390:
                 page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
+                page.goto(f"{base}/index.html")
+                check_workbench(page)
             page.goto(f"{base}/vignettes/tuning.html")
             check_prompts(page, width, 1)
             page.goto(f"{base}/agents.html")
@@ -85,6 +119,8 @@ def main():
             example.locator('a[href$="plugin.html#install"]').click()
             page.wait_for_url("**/plugin.html#install")
             page.wait_for_selector("#install")
+            if width == 390:
+                check_downloads(page)
             check(page, width)
             page.locator(".quarto-color-scheme-toggle").first.click()
             page.wait_for_selector("body.quarto-dark")

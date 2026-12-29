@@ -6,6 +6,7 @@ project:
     - _helpers/agent_guide.py
   resources:
     - downloads/*.zip
+    - downloads/*.tar.gz
     - field-guide/**
     - images/duckboost-hex.svg
     - llms.txt

@@ -41,14 +41,17 @@
     </div>
     <div class="workbench-sample" id="workbench-export">
       <div class="workbench-note">
-        <h3>Get a scoring query</h3>
-        <p>Run this after Train. Then run the returned query to estimate the weight of a bird with a 200 mm flipper.</p>
+        <h3>Run the scoring query</h3>
+        <p>After Train, run this in the same session. It saves the full query in <code>scorer</code> and runs it for a bird with a 200 mm flipper. Expect about 3,932 g.</p>
       </div>
       <pre class="workbench-code"><code><span class="workbench-keyword">CREATE TEMP TABLE</span> incoming <span class="workbench-keyword">AS</span>
 <span class="workbench-keyword">SELECT</span> 200 <span class="workbench-keyword">AS</span> flipper_length_mm;
-<span class="workbench-keyword">SELECT</span> <span class="workbench-fn">duckboost_to_sql</span>(
-  model, <span class="workbench-str">'incoming'</span>, [<span class="workbench-str">'flipper_length_mm'</span>])
-<span class="workbench-keyword">FROM</span> fit;</code></pre>
+<span class="workbench-keyword">SET VARIABLE</span> scorer = (
+  <span class="workbench-keyword">SELECT</span> <span class="workbench-fn">duckboost_to_sql</span>(
+    model, <span class="workbench-str">'incoming'</span>, [<span class="workbench-str">'flipper_length_mm'</span>])
+  <span class="workbench-keyword">FROM</span> fit
+);
+<span class="workbench-keyword">SELECT</span> * <span class="workbench-keyword">FROM</span> <span class="workbench-fn">query</span>(<span class="workbench-fn">getvariable</span>(<span class="workbench-str">'scorer'</span>));</code></pre>
     </div>
     <div class="workbench-sample" id="workbench-agent" data-copy-label="prompt">
       <div class="workbench-note">

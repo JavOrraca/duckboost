@@ -8,6 +8,14 @@ A build from a release tag reports that version, and any other commit reports it
 SELECT extension_version FROM duckdb_extensions() WHERE extension_name = 'duckboost';
 ```
 
+## 0.2.2 (2026-12-29)
+
+- Split and fold macros reject existing assignment columns, missing proportions and fractional fold counts. Dummy names stay unique when multiple levels produce the same identifier.
+- Training rejects malformed counts, nonfinite options and targets, and inconsistent options within a group. Evaluation checks classification labels and requires one model and metric per aggregate group.
+- Native trees can separate missing from observed values even when all observed values are identical. Fitted trees may therefore change. Symmetric trees enforce row and Hessian minima for every nonempty child. Categorical search constructs the winning set once.
+- SQL export rejects ambiguous feature mappings and output name collisions, isolates passthrough columns, handles minimum signed integers in LightGBM and matches native CatBoost category hashes.
+- The plugin reads physical CSV columns and can check a saved validation report before testing. New examples compare grouped and pooled fits on the same rows and execute the homepage scoring query directly.
+
 ## 0.2.1 (2026-12-29)
 
 ### Learn duckboost with Palmer penguins

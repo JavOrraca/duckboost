@@ -33,19 +33,16 @@ CREATE TABLE oh_rows AS SELECT 42.0 AS f0 UNION ALL SELECT 41.0;
 
 statement ok
 SET VARIABLE oh_sql = (
-	SELECT duckboost_to_sql(model, 'oh_rows', ['f0'], MAP {'separate_trees': 'false', 'prediction_alias': 'pred'})
+	SELECT duckboost_to_sql(model, 'oh_rows', ['f0'], MAP {'separate_trees': 'false', 'prediction_alias': 'pred', 'keep_columns':'f0'})
 	FROM oh_models
 );
 
 statement ok
-CREATE TABLE oh_sql_pred AS SELECT pred::DOUBLE AS pred FROM query(getvariable('oh_sql'));
+CREATE TABLE oh_sql_pred AS FROM query(getvariable('oh_sql'));
 
 query I
-SELECT count(*) = 2 AND bool_and(abs(n.pred - s.pred) < 1e-12)
-FROM (
-	SELECT duckboost_predict(model, [f0]) AS pred FROM oh_models, oh_rows
-) n
-JOIN oh_sql_pred s ON abs(n.pred - s.pred) < 1e-12;
+SELECT count(DISTINCT f0) = 2 AND bool_and(abs(duckboost_predict(model, [f0]) - pred) < 1e-12)
+FROM oh_models, oh_sql_pred;
 ----
 true
 
@@ -80,19 +77,16 @@ CREATE TABLE ctr_rows AS SELECT 7.0 AS f0 UNION ALL SELECT 99.0;
 
 statement ok
 SET VARIABLE ctr_sql = (
-	SELECT duckboost_to_sql(model, 'ctr_rows', ['f0'], MAP {'separate_trees': 'false', 'prediction_alias': 'pred'})
+	SELECT duckboost_to_sql(model, 'ctr_rows', ['f0'], MAP {'separate_trees': 'false', 'prediction_alias': 'pred', 'keep_columns':'f0'})
 	FROM ctr_models
 );
 
 statement ok
-CREATE TABLE ctr_sql_pred AS SELECT pred::DOUBLE AS pred FROM query(getvariable('ctr_sql'));
+CREATE TABLE ctr_sql_pred AS FROM query(getvariable('ctr_sql'));
 
 query I
-SELECT count(*) = 2 AND bool_and(abs(n.pred - s.pred) < 1e-9)
-FROM (
-	SELECT duckboost_predict(model, [f0]) AS pred FROM ctr_models, ctr_rows
-) n
-JOIN ctr_sql_pred s ON abs(n.pred - s.pred) < 1e-9;
+SELECT count(DISTINCT f0) = 2 AND bool_and(abs(duckboost_predict(model, [f0]) - pred) < 1e-9)
+FROM ctr_models, ctr_sql_pred;
 ----
 true
 

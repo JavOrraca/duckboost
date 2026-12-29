@@ -1,0 +1,158 @@
+# name: test/sql/duckboost/export_names.test
+# description: Preserve caller columns and keep generated SQL scores in an independent namespace
+# group: [duckboost]
+
+require duckboost
+
+statement ok
+CREATE TABLE fits AS SELECT
+    duckboost_train(x*10,[x],MAP {'n_estimators':'1'}) AS reg,
+    duckboost_train(x%2,[x],MAP {'task':'binary','n_estimators':'1'}) AS bin,
+    duckboost_train(x,[x],MAP {'task':'multiclass','n_estimators':'1'}) AS multi
+FROM range(3) t(x);
+
+# Explicit names are checked at export, including DuckDB's case-insensitive aliases.
+foreach kept Prediction id,ID Proba_1
+
+statement error
+SELECT duckboost_to_sql(bin,'incoming',['x'],MAP {'keep_columns':'{kept}', 'proba':'true'}) FROM fits;
+----
+duplicate keep_columns
+
+endloop
+
+statement error
+SELECT duckboost_to_sql(multi,'incoming',['x'],MAP {'prediction_alias':'PROBA_2','proba':'true'}) FROM fits;
+----
+prediction alias collides with proba_2
+
+statement error
+SELECT duckboost_to_sql(reg,'incoming',['x'],MAP {'keep_columns':'__DuckBoost_base'}) FROM fits;
+----
+reserved prefix
+
+statement ok
+CREATE TABLE incoming AS
+SELECT x, 900 AS __duckboost_base, 901 AS __DUCKBOOST_tree_0, 902 AS __duckboost_score_0,
+       903 AS __duckboost_probability, 904 AS __duckboost_row, 905 AS __duckboost_prediction
+FROM range(3) t(x);
+
+statement ok
+CREATE VIEW previous AS SELECT *, 500 AS Prediction FROM incoming;
+
+statement ok
+CREATE VIEW previous_probability AS SELECT *, 500 AS Proba_1 FROM incoming;
+
+foreach mode false true
+
+statement ok
+SET VARIABLE q = (SELECT duckboost_to_sql(reg,'incoming',['x'],MAP {
+    'separate_trees':'{mode}', 'keep_columns':'*','prediction_alias':'my score'}) FROM fits);
+
+query I
+SELECT count(*) = 3 AND bool_and(__duckboost_base=900 AND __duckboost_tree_0=901 AND __duckboost_row=904
+                                AND __duckboost_prediction=905 AND abs("my score"-duckboost_predict(reg,[x]))<1e-12)
+FROM query(getvariable('q')), fits;
+----
+true
+
+statement ok
+SET VARIABLE q = (SELECT duckboost_to_sql(reg,'previous',['x'],MAP {
+    'separate_trees':'{mode}', 'keep_columns':'*'}) FROM fits);
+
+statement error
+SELECT prediction FROM query(getvariable('q'));
+----
+duplicate STRUCT entry
+
+foreach fit bin multi
+
+statement ok
+SET VARIABLE q = (SELECT duckboost_to_sql({fit},'incoming',['x'],MAP {
+    'separate_trees':'{mode}', 'keep_columns':'*','proba':'true'}) FROM fits);
+
+query I
+SELECT count(*)=3 AND bool_and(__duckboost_score_0=902 AND __duckboost_probability=903 AND
+    abs(prediction-duckboost_predict({fit},[x]))<1e-12 AND abs(proba_1-duckboost_predict_proba({fit},[x])[2])<1e-12)
+FROM query(getvariable('q')), fits;
+----
+true
+
+statement ok
+SET VARIABLE q = (SELECT duckboost_to_sql({fit},'previous_probability',['x'],MAP {
+    'separate_trees':'{mode}', 'keep_columns':'*','proba':'true'}) FROM fits);
+
+statement error
+SELECT proba_1 FROM query(getvariable('q'));
+----
+duplicate STRUCT entry
+
+endloop
+
+endloop
+
+# Imported CatBoost synthetic columns must neither shadow nor replace physical columns.
+statement ok
+CREATE TABLE ctr_source AS
+SELECT x AS f0, 123 AS f1, 0 AS __duckboost_ctr_1 FROM (VALUES (7),(99),(-1),(4294967295)) t(x);
+
+statement ok
+SET VARIABLE ctr_model = (SELECT duckboost_import('catboost',content)
+    FROM read_text('test/sql/duckboost/data/catboost_ctr_counter.json'));
+
+foreach mode false true
+
+statement ok
+SET VARIABLE q = duckboost_to_sql(getvariable('ctr_model'),'ctr_source',[]::VARCHAR[],MAP {
+    'separate_trees':'{mode}', 'keep_columns':'*'});
+
+query I
+SELECT count(*)=4 AND bool_and(f1=123 AND __duckboost_ctr_1=0 AND
+    prediction=duckboost_predict(getvariable('ctr_model'),[f0]))
+FROM query(getvariable('q'));
+----
+true
+
+endloop
+
+# An old model with ambiguous default names can still use an explicit positional mapping.
+statement ok
+SET VARIABLE old_model = (SELECT duckboost_train(x,[x,1-x],MAP {'feature_names':'dummy_A,dummy_a'})
+                          FROM range(2) AS t(x));
+
+statement error
+SELECT duckboost_to_sql(getvariable('old_model'),'incoming',[]::VARCHAR[]);
+----
+ambiguous default feature name
+
+statement ok
+SET VARIABLE q = duckboost_to_sql(getvariable('old_model'),'incoming',['x','x'],MAP {'keep_columns':'x'});
+
+# Native multiply-add may round once per tree while SQL rounds the product and sum separately.
+query I
+SELECT count(*)=3 AND count(prediction)=3 AND bool_and(abs(prediction-duckboost_predict(getvariable('old_model'),[x,x]))<1e-12)
+FROM query(getvariable('q'));
+----
+true
+
+# LightGBM's tiny-value check should evaluate abs on DOUBLE.
+statement ok
+SET VARIABLE lgb = (SELECT duckboost_import('lightgbm',content)
+                    FROM read_text('test/sql/duckboost/data/lgb_numeric_missing.txt'));
+
+foreach itype TINYINT SMALLINT INTEGER BIGINT
+
+statement ok
+CREATE OR REPLACE TABLE intmin AS SELECT min_value::BIGINT::{itype} AS x
+FROM (VALUES ('TINYINT',-128), ('SMALLINT',-32768), ('INTEGER',-2147483648), ('BIGINT',-9223372036854775808))
+AS t(typ,min_value) WHERE typ = '{itype}';
+
+statement ok
+SET VARIABLE q = duckboost_to_sql(getvariable('lgb'),'intmin',['x'],MAP {'keep_columns':'x'});
+
+query I
+SELECT prediction=duckboost_predict(getvariable('lgb'),[x]) FROM query(getvariable('q'));
+----
+true
+
+endloop

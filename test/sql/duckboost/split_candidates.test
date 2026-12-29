@@ -1,0 +1,121 @@
+# name: test/sql/duckboost/split_candidates.test
+# description: Missingness splits, symmetric leaf constraints and ordered categorical cuts
+# group: [duckboost]
+
+require duckboost
+
+# No numeric threshold or categorical boundary exists. A present value, even an
+# unseen number, takes the opposite branch from NULL and NaN.
+statement ok
+CREATE TABLE sparse AS
+SELECT * FROM (VALUES (NULL::DOUBLE, 0), ('nan'::DOUBLE, 0), (7, 100), (7, 100)) t(x, y);
+
+statement ok
+CREATE TABLE sparse_fits AS
+SELECT policy, categorical, duckboost_train(y, [x], MAP {
+    'growth_policy':policy, 'n_estimators':'1', 'max_depth':'1', 'learning_rate':'1',
+    'categorical_features':categorical, 'min_samples_leaf':'2'
+}) AS model
+FROM sparse, (VALUES ('depthwise'), ('lossguide'), ('oblivious')) p(policy),
+             (VALUES (''), ('0')) c(categorical)
+GROUP BY policy, categorical;
+
+query III
+SELECT count(*), bool_and(duckboost_predict(model,[NULL]) = 0 AND duckboost_predict(model,['nan'::DOUBLE]) = 0),
+       bool_and(duckboost_predict(model,[7]) = 100 AND duckboost_predict(model,[12]) = 100)
+FROM sparse_fits;
+----
+6	true	true
+
+statement ok
+SET VARIABLE sparse_sql = (
+    SELECT duckboost_to_sql(duckboost_import('reference', model), 'sparse', ['x'], MAP {'keep_columns':'y'})
+    FROM sparse_fits WHERE policy='depthwise' AND categorical=''
+);
+
+query II
+SELECT count(*), bool_and(y = prediction) FROM query(getvariable('sparse_sql'));
+----
+4	true
+
+# The first group's 3/1 partition is illegal even though the second group's
+# 2/2 partition gains enough to win. Check row and hessian limits separately.
+statement ok
+CREATE TABLE uneven AS SELECT * FROM (VALUES
+    (0,0,0), (0,0,0), (0,0,0), (0,1,1),
+    (1,0,100), (1,0,100), (1,1,101), (1,1,101)
+) t(g,x,y);
+
+query III
+WITH fits AS (
+    SELECT categorical, min_rows, duckboost_train(y,[g,x], MAP {
+        'n_estimators':'1','learning_rate':'1','growth_policy':'oblivious','max_depth':'2',
+        'categorical_features':categorical, 'min_samples_leaf':min_rows, 'min_child_weight':min_weight
+    }) AS model
+    FROM uneven, (VALUES (''),('1')) c(categorical), (VALUES ('2','0'),('1','2')) m(min_rows,min_weight)
+    GROUP BY categorical,min_rows,min_weight
+)
+SELECT count(*), bool_and(duckboost_predict(model,[0,0])=0.25), bool_and(duckboost_predict(model,[0,1])=0.25)
+FROM fits;
+----
+4	true	true
+
+# The pooled category winner isolates a singleton in one parent. Missingness
+# still gives a legal 4/2 split in both groups and must be scored independently.
+query III
+WITH src AS (
+    SELECT g, x, g*100+coalesce(x,2) AS y FROM (VALUES
+        (0,0), (0,1), (0,1), (0,1), (0,NULL), (0,NULL),
+        (1,0), (1,0), (1,0), (1,1), (1,NULL), (1,NULL)
+    ) t(g,x)
+), fits AS (
+    SELECT categorical, duckboost_train(y,[g,x], MAP {
+        'n_estimators':'1','learning_rate':'1','growth_policy':'oblivious','max_depth':'2',
+        'min_samples_leaf':'2','categorical_features':categorical
+    }) AS model
+    FROM src, (VALUES (''),('1')) c(categorical)
+    GROUP BY categorical
+)
+SELECT count(*), bool_and(duckboost_predict(model,[0,NULL])=2 AND duckboost_predict(model,[1,NULL])=102),
+       bool_and(duckboost_predict(model,[0,0])=0.75 AND duckboost_predict(model,[1,1])=100.25)
+FROM fits;
+----
+2	true	true
+
+# Subtracting the large child's weight from the parent can round up across
+# the minimum (1e16 + 1.1 - 1e16 = 2) or down below a valid exact minimum.
+# Include a constant present feature split from NULL as well as a numeric cut.
+query II
+WITH weights AS (
+    SELECT * FROM (VALUES (1e16,1.1,'1.5',false), (1,0.3,'0.30000000000000004',false),
+                          (1,0.2,'0.2',true)) t(heavy,light,minimum,expected)
+), fits AS (
+    SELECT policy, categorical, use_null, minimum, expected,
+           duckboost_train(i,[if(use_null AND i=0,NULL,i)],if(i=0,heavy,light), MAP {
+               'n_estimators':'1','max_depth':'1','growth_policy':policy,
+               'min_child_weight':minimum,'categorical_features':categorical
+           } ORDER BY i) AS model
+    FROM weights, range(2) t(i), (VALUES ('depthwise'),('lossguide'),('oblivious')) p(policy),
+         (VALUES (''),('0')) c(categorical), (VALUES (true),(false)) u(use_null)
+    GROUP BY policy,categorical,use_null,minimum,expected
+)
+SELECT count(*), bool_and(contains(model, '"is_leaf":false') = expected) FROM fits;
+----
+36	true
+
+# Thousands of labels with one large low-valued suffix. Reversing the rows
+# preserves the winning category set, missing branch and fitted predictions.
+query III
+WITH src AS (
+    SELECT i, CASE WHEN i = 4096 THEN NULL ELSE i END AS x, (i % 4 <> 0)::DOUBLE AS y
+    FROM range(4097) t(i)
+), opts AS (
+    SELECT MAP {'n_estimators':'1','learning_rate':'1','max_depth':'1','categorical_features':'0'} AS opt
+), fits AS (
+    SELECT duckboost_train(y,[x],opt ORDER BY i) a, duckboost_train(y,[x],opt ORDER BY i DESC) b FROM src, opts
+)
+SELECT a = b, abs(duckboost_predict(a,[NULL])) < 1e-10,
+       abs(duckboost_predict(a,[1]) - 1) < 1e-10 AND abs(duckboost_predict(a,[4000])) < 1e-10
+FROM fits;
+----
+true	true	true

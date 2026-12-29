@@ -148,7 +148,7 @@ duckboost_train(y DOUBLE, features DOUBLE[], weight DOUBLE, is_validation BOOLEA
 | `max_leaves` | `num_leaves`, `max_leaf_nodes` | `31` with `lossguide` | Maximum leaves per loss-guided tree. Must be >= 2 and cannot be set with depth-wise or oblivious growth. |
 | `max_depth` | `depth` | `3`; unlimited with `lossguide` when omitted | Maximum tree depth. Must be > 0 for depth-wise and oblivious growth. Loss-guided growth accepts `0` for unlimited depth. |
 | `learning_rate` | `eta`, `lr` | `0.1` | Must be > 0. |
-| `min_samples_leaf` | `min_data_in_leaf` | `1` | Minimum rows in a leaf. |
+| `min_samples_leaf` | `min_data_in_leaf` | `1` | Minimum rows in each nonempty child. Must be at least 1. |
 | `min_child_weight` | | `0` | Minimum sum of hessians in a child (XGBoost-style). |
 | `max_bins` | | `256` | Global quantile histogram bins per continuous feature (computed once from training rows). A feature with at most `max_bins + 1` distinct values keeps every midpoint; otherwise thresholds follow observation ranks, grouping ties and using up to `max_bins` distinct cutpoints. LightGBM receives it as `max_bin`. |
 | `reg_lambda` | `lambda`, `lambda_l2` | `0` | L2 regularization on leaf weights. |
@@ -166,11 +166,11 @@ duckboost_train(y DOUBLE, features DOUBLE[], weight DOUBLE, is_validation BOOLEA
 
 :::::
 
-Unknown keys raise `duckboost: unknown train option`. Values are strings inside the MAP.
+Unknown keys raise `duckboost: unknown train option`. Values are strings inside the MAP. Use the same options for every row in a training group. Counts accept whole decimal numbers up to 2,147,483,647. The seed accepts unsigned 64-bit integers. Real-valued options and observed targets must be finite.
 
 Optional `is_validation` marks rows for an external validation set (for example `split = 'validation'` from `duckboost_initial_validation_split`). Those rows are held out of fitting and, when `early_stopping_rounds > 0`, drive early stopping. Do not also set `validation_fraction` when any row is true. `NULL` is treated as false; an all-false mask is ignored so `validation_fraction` still works (including via `duckboost_fit` defaults).
 
-Feature `NULL`s become NaN and the native trainer learns a per-split `default_left` missing direction (same idea as XGBoost). Sample `weight` must be non-NULL and `>= 0`.
+Feature `NULL`s become NaN and the native trainer learns a per-split `default_left` missing direction. A split can also separate missing values from all observed values, even when the observed values are identical. Sample `weight` must be non-NULL and `>= 0`.
 
 Regression supports squared-error, absolute-error, quantile, and expectile objectives on the native backend. Absolute-error and quantile trees renew each grown leaf to the weighted median or requested weighted residual quantile. Binary uses logistic loss and requires labels in `{0, 1}`. `duckboost_predict` then returns the class probability, not a 0/1 label.
 
@@ -373,6 +373,8 @@ duckboost_evaluate_agg(model VARCHAR, y DOUBLE, features DOUBLE[], options MAP(V
 
 :::::
 
+Use one model and one metric per aggregate group. For pooled error across folds or species, score each row with the matching model and compute `avg(abs(y - duckboost_predict(model, features)))`. See the [grouped comparison](vignettes/grouped-models.qmd#compare-models). Classification metrics require valid integer labels in the model’s class range.
+
 `metric` defaults to `auto`: the model's training loss for regression, and accuracy for binary and multiclass. `rmse`, `mae`, `pinball` / `quantile`, `expectile`, `logloss`, and `brier_score` are dataset means (RMSE is the square root of the mean squared error). `accuracy` is the fraction of correct rows. Pinball and expectile use the alpha stored in the model.
 
 Classification probability metrics:
@@ -420,12 +422,18 @@ duckboost_to_sql(model VARCHAR, table_name VARCHAR, feature_columns VARCHAR[], o
 
 | Option | Aliases | Default | Meaning |
 | --- | --- | --- | --- |
-| `separate_trees` | | `true` | `true` / `1` / `yes` emits one column per tree and sums them. `false` / `0` / `no` inlines a single expression. |
-| `prediction_alias` | `alias` | `prediction` | Output column name. |
+| `separate_trees` | | `true` | For regression and binary models, `true` sums intermediate tree columns. Use `false` for a compact expression. Multiclass always computes one score per class. |
+| `keep_columns` | `keep`, `passthrough` | none | Comma-separated input names such as `id,site`, or `*` for every input column. |
+| `proba` | `probabilities`, `predict_proba` | `false` | Add one column per class in class order, starting with `proba_0` and `proba_1`. Binary and multiclass only. |
+| `prediction_alias` | `alias` | `prediction` | Name of the prediction column. |
 
 :::::
 
-`table_name` must be non-empty. `feature_columns` must name at least as many raw features as the model has. Binary predictions are wrapped in a sigmoid. Multiclass export is an argmax over per-class scores. Numeric literals are written with an `e0` suffix so DuckDB binds them as `DOUBLE` (plain 17-digit decimals would parse as `DECIMAL` and overflow on large ensembles). The [train and export](vignettes/train-predict-export.qmd) vignette runs the generated text without calling `duckboost_*`.
+Use `MAP {'keep_columns':'id', 'proba':'true'}` to return class probabilities alongside the ID and prediction. Output names must be distinct ignoring case. If an input already contains `Prediction`, give the new score a different `prediction_alias` or omit the old column. With `*`, DuckDB checks for collisions when it binds the generated SQL. Explicitly retained columns cannot start with `__duckboost_`.
+
+`table_name` must be non-empty. Supply `feature_columns` in training order for every raw feature. An empty list (`[]::VARCHAR[]`) uses the model’s stored names. Supply an explicit mapping for older models with duplicate names.
+
+Binary predictions are wrapped in a sigmoid. Multiclass export is an argmax over per-class scores. Numeric literals are written with an `e0` suffix so DuckDB binds them as `DOUBLE` (plain 17-digit decimals would parse as `DECIMAL` and overflow on large ensembles). The [train and export](vignettes/train-predict-export.qmd) vignette runs the generated text without calling `duckboost_*`.
 
 ```{python}
 #| echo: false
@@ -652,9 +660,9 @@ duckboost_initial_split(source, prop := 0.75, strata := NULL, seed := 42)
 
 :::::
 
-- `source` is a table or view name, as a string.
+- `source` is a table or view name, as a string. Both split macros require a source without a `split` column. To split again, create a view with `SELECT * EXCLUDE (split) FROM samples`.
 - `prop` is the training share, strictly between 0 and 1.
-- `strata` is a column or expression; each of its values is split in the same proportions, with `round(prop × n)` training rows per value. It must average at least 5 rows per value, so bin numeric columns first, for example `strata := ntile(4) OVER (ORDER BY price)`.
+- `strata` is a column or expression; each of its values is split in the same proportions, with `round(prop × n)` training rows per value. It must average at least 5 rows per value, so bin numeric columns first, for example `strata := ntile(4) OVER (ORDER BY price, id)`. Use a unique ID to break ties.
 - `seed` picks the split. The same rows and seed give the same split regardless of physical row order.
 
 The assignment is a hash of each row's values, so adding a column or changing a value changes it. Save the result with `CREATE TABLE ... AS`. See [Splitting data and preprocessing](vignettes/split-and-preprocess.qmd).
@@ -681,7 +689,7 @@ duckboost_initial_validation_split(source, prop := [0.6, 0.2], strata := NULL, s
 
 :::::
 
-`prop` is `[training share, validation share]`. Both must be positive and sum to less than 1; test gets the rest. Per stratum, the first `round(prop[1] × n)` rows are training and the rows up to `round((prop[1] + prop[2]) × n)` are validation. The other arguments behave as in `duckboost_initial_split`.
+`prop` is `[training share, validation share]`. Both must be non-NULL and positive, with a sum below 1. Test gets the rest. Per stratum, the first `round(prop[1] × n)` rows are training and the rows up to `round((prop[1] + prop[2]) × n)` are validation. The other arguments behave as in `duckboost_initial_split`.
 
 ```{python}
 #| echo: false
@@ -705,7 +713,7 @@ duckboost_vfold(source, v := 5, strata := NULL, seed := 42)
 
 :::::
 
-Rows are dealt to folds in turn, ordered by stratum and then by the seeded hash, so fold sizes differ by at most one row and each stratum is spread evenly. `v` must be between 2 and the number of rows. For fold *k*, fit on `fold <> k` and score `fold = k`. Pass only the training rows, never the test rows.
+Rows are dealt to folds in turn, ordered by stratum and then by the seeded hash, so fold sizes differ by at most one row and each stratum is spread evenly. Use a source without a `fold` column. `v` must be an integer between 2 and the number of rows. For fold *k*, fit on `fold <> k` and score `fold = k`. Pass only the training rows, never the test rows.
 
 ```{python}
 #| echo: false
@@ -763,7 +771,7 @@ duckboost_dummy_names(prefix, levels, one_hot := false) -> VARCHAR[]
 
 :::::
 
-The names matching `duckboost_dummy(x, levels, one_hot)`: `prefix || '_' || level`, with characters other than letters, digits, and `_` replaced by `_`. Join them with `array_to_string(..., ',')` for the `feature_names` option.
+The names matching `duckboost_dummy(x, levels, one_hot)`: `prefix || '_' || level`, with characters other than letters, digits, and `_` replaced by `_`. If any names coincide ignoring case, the function adds `_1`, `_2` and so on to every returned name in level order. Join them with `array_to_string(..., ',')` for the `feature_names` option.
 
 ## `duckboost_integer`
 

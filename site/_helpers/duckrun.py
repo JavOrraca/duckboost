@@ -14,10 +14,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DUCKDB = REPO_ROOT / "build" / "release" / "duckdb"
-EXTENSION = REPO_ROOT / "build" / "release" / "extension" / "duckboost" / "duckboost.duckdb_extension"
-
-# Relative to the repository root. The shell is started with that cwd.
-LOAD = "LOAD 'build/release/extension/duckboost/duckboost.duckdb_extension';"
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -38,7 +34,8 @@ def run_sql(sql: str, *, json_output: bool = False) -> str:
     sql = rewrite_https_csv_for_exec(sql)
     cmd = [
         str(DUCKDB),
-        "-unsigned",
+        "-no-init",
+        "-no-agent",
         "-bail",
         "-json" if json_output else "-box",
         "-c",

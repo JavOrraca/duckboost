@@ -176,6 +176,26 @@ void SortRowsCanonically(vector<double> &y, vector<vector<double>> &x, vector<do
 	}
 }
 
+// Compare option maps by value, independent of key order. A constant vector is
+// constant only within its chunk, so check again on every update and combine.
+template <typename OPTIONS>
+struct GroupOptions {
+	unordered_map<string, string> values;
+	OPTIONS parsed;
+	bool initialized = false;
+
+	void Check(const unordered_map<string, string> &options) {
+		if (!initialized) {
+			// Reject invalid options before buffering the group's rows.
+			parsed = OPTIONS::FromMap(options);
+			values = options;
+			initialized = true;
+		} else if (values != options) {
+			throw InvalidInputException("duckboost: options must be constant within each aggregate group");
+		}
+	}
+};
+
 struct TrainDataset {
 	vector<double> y;
 	vector<vector<double>> x;
@@ -183,8 +203,7 @@ struct TrainDataset {
 	bool has_weights = false;
 	vector<bool> is_validation;
 	bool has_is_validation = false;
-	TrainOptions options;
-	bool options_set = false;
+	GroupOptions<TrainOptions> options;
 };
 
 struct TrainState {
@@ -269,19 +288,24 @@ void TrainUpdate(Vector inputs[], AggregateInputData &, idx_t input_count, Vecto
 	UnifiedVectorFormat state_format;
 	state_vector.ToUnifiedFormat(state_format);
 	auto states = UnifiedVectorFormat::GetData<TrainState *>(state_format);
+	const bool constant_options = has_options && inputs[options_arg].GetVectorType() == VectorType::CONSTANT_VECTOR;
+	TrainDataset *previous = nullptr;
 
 	for (idx_t i = 0; i < count; i++) {
 		auto y_idx = y_format.sel->get_index(i);
 		if (!y_format.validity.RowIsValid(y_idx)) {
 			throw InvalidInputException("duckboost: target y cannot be NULL");
 		}
+		if (!std::isfinite(y_data[y_idx])) {
+			throw InvalidInputException("duckboost: target y must be finite");
+		}
 		auto state_idx = state_format.sel->get_index(i);
 		auto &state = *states[state_idx];
 		EnsureTrainState(state);
-		if (has_options && !state.data->options_set) {
-			state.data->options = TrainOptions::FromMap(MapVectorToOptions(inputs[options_arg], i));
-			state.data->options_set = true;
+		if (has_options && (!constant_options || previous != state.data)) {
+			state.data->options.Check(MapVectorToOptions(inputs[options_arg], i));
 		}
+		previous = state.data;
 		state.data->y.push_back(y_data[y_idx]);
 		state.data->x.push_back(ReadFeatureList(x_vector, i));
 		if (has_weight) {
@@ -316,9 +340,8 @@ void TrainCombine(Vector &source, Vector &target, AggregateInputData &, idx_t co
 			continue;
 		}
 		EnsureTrainState(dst);
-		if (!dst.data->options_set && src.data->options_set) {
-			dst.data->options = src.data->options;
-			dst.data->options_set = true;
+		if (src.data->options.initialized) {
+			dst.data->options.Check(src.data->options.values);
 		}
 		dst.data->y.insert(dst.data->y.end(), src.data->y.begin(), src.data->y.end());
 		dst.data->x.insert(dst.data->x.end(), src.data->x.begin(), src.data->x.end());
@@ -346,7 +369,7 @@ void TrainFinalize(Vector &state_vector, AggregateFinalizeInputData &input, Vect
 			writer.WriteNull();
 			continue;
 		}
-		auto options = state.data->options_set ? state.data->options : TrainOptions();
+		auto options = state.data->options.parsed;
 		options.scheduler = &GetTrainingScheduler(input);
 		SortRowsCanonically(state.data->y, state.data->x, state.data->has_weights ? &state.data->weights : nullptr,
 		                    state.data->has_is_validation ? &state.data->is_validation : nullptr);
@@ -463,8 +486,6 @@ void EvaluateFunction(DataChunk &args, ExpressionState &, Vector &result) {
 	auto writer = FlatVector::Writer<double>(result, count);
 	CachedModelParse cache;
 
-	// Row-wise evaluate is awkward; support a convenience aggregate-style path via lists? For MVP, compute
-	// one-row metrics when users pass scalar model + scalar y + features, and document duckboost_evaluate_agg.
 	for (idx_t i = 0; i < count; i++) {
 		auto model_idx = model_format.sel->get_index(i);
 		auto y_idx = y_format.sel->get_index(i);
@@ -479,8 +500,6 @@ void EvaluateFunction(DataChunk &args, ExpressionState &, Vector &result) {
 		if (args.ColumnCount() >= 4) {
 			options = EvalOptions::FromMap(MapVectorToOptions(args.data[3], i));
 		}
-		// Per-row absolute/squared error helpers for streaming metrics.
-		auto pred = model.Predict(features);
 		auto y = y_data[y_idx];
 		auto metric = options.metric;
 		if (metric == "brier") {
@@ -503,6 +522,11 @@ void EvaluateFunction(DataChunk &args, ExpressionState &, Vector &result) {
 				metric = "rmse";
 			}
 		}
+		if (metric == "accuracy" || metric == "logloss" || metric == "brier_score") {
+			writer.WriteValue(EvaluateClassificationRow(model, y, features, metric));
+			continue;
+		}
+		auto pred = model.Predict(features);
 		if (metric == "mae") {
 			writer.WriteValue(std::fabs(pred - y));
 		} else if (metric == "pinball" || metric == "quantile") {
@@ -512,57 +536,10 @@ void EvaluateFunction(DataChunk &args, ExpressionState &, Vector &result) {
 			auto error = pred - y;
 			auto asymmetry = y >= pred ? model.objective_alpha : 1.0 - model.objective_alpha;
 			writer.WriteValue(asymmetry * error * error);
-		} else if (metric == "accuracy") {
-			if (model.task == BoostTask::MULTICLASS) {
-				writer.WriteValue(pred == y ? 1.0 : 0.0);
-			} else {
-				writer.WriteValue((pred >= 0.5 ? 1.0 : 0.0) == y ? 1.0 : 0.0);
-			}
-		} else if (metric == "logloss") {
-			if (model.task == BoostTask::MULTICLASS) {
-				auto proba = model.PredictProba(features);
-				auto label = static_cast<idx_t>(y);
-				if (label >= proba.size()) {
-					throw InvalidInputException("duckboost: multiclass label out of range during logloss");
-				}
-				auto p = std::min(1.0 - 1e-15, std::max(1e-15, proba[label]));
-				writer.WriteValue(-std::log(p));
-			} else {
-				auto p = std::min(1.0 - 1e-15, std::max(1e-15, pred));
-				writer.WriteValue(-(y * std::log(p) + (1.0 - y) * std::log(1.0 - p)));
-			}
 		} else if (metric == "rmse") {
 			// Squared error contribution; take the square root after averaging rows.
 			auto err = pred - y;
 			writer.WriteValue(err * err);
-		} else if (metric == "brier_score") {
-			if (model.task != BoostTask::BINARY && model.task != BoostTask::MULTICLASS) {
-				throw InvalidInputException("duckboost: metric 'brier_score' requires a binary or multiclass model");
-			}
-			auto proba = model.PredictProba(features);
-			if (model.task == BoostTask::BINARY) {
-				if (!std::isfinite(y) || y < 0 || y != std::floor(y) || y > 1) {
-					throw InvalidInputException("duckboost: binary brier_score expects labels 0 or 1");
-				}
-				auto p = proba.size() >= 2 ? proba[1] : pred;
-				auto err = y - p;
-				writer.WriteValue(err * err);
-			} else {
-				if (!std::isfinite(y) || y < 0 || y != std::floor(y)) {
-					throw InvalidInputException("duckboost: brier_score expects non-negative integer class labels");
-				}
-				auto label = static_cast<idx_t>(y);
-				if (label >= proba.size()) {
-					throw InvalidInputException("duckboost: multiclass label out of range during brier_score");
-				}
-				double loss = 0;
-				for (idx_t c = 0; c < proba.size(); c++) {
-					auto target = c == label ? 1.0 : 0.0;
-					auto err = target - proba[c];
-					loss += err * err;
-				}
-				writer.WriteValue(loss);
-			}
 		} else if (metric == "roc_auc_ovr" || metric == "roc_auc_ovo") {
 			throw InvalidInputException("duckboost: metric '%s' is dataset-level only; use duckboost_evaluate_agg",
 			                            metric);
@@ -576,9 +553,15 @@ struct EvaluateDataset {
 	vector<double> y;
 	vector<vector<double>> x;
 	string model_json;
-	EvalOptions options;
-	bool options_set = false;
-	bool model_set = false;
+	GroupOptions<EvalOptions> options;
+
+	void CheckModel(const string_t &model) {
+		if (y.empty()) {
+			model_json = model.GetString();
+		} else if (model != string_t(model_json)) {
+			throw InvalidInputException("duckboost: model must be constant within each evaluation group");
+		}
+	}
 };
 
 struct EvaluateAggState {
@@ -610,6 +593,9 @@ void EvaluateAggUpdate(Vector inputs[], AggregateInputData &, idx_t input_count,
 	inputs[1].ToUnifiedFormat(y_format);
 	auto model_data = UnifiedVectorFormat::GetData<string_t>(model_format);
 	auto y_data = UnifiedVectorFormat::GetData<double>(y_format);
+	const bool constant_model = inputs[0].GetVectorType() == VectorType::CONSTANT_VECTOR;
+	const bool constant_options = input_count >= 4 && inputs[3].GetVectorType() == VectorType::CONSTANT_VECTOR;
+	EvaluateDataset *previous = nullptr;
 
 	for (idx_t i = 0; i < count; i++) {
 		auto &state = *states[state_format.sel->get_index(i)];
@@ -621,14 +607,13 @@ void EvaluateAggUpdate(Vector inputs[], AggregateInputData &, idx_t input_count,
 		if (!model_format.validity.RowIsValid(model_idx) || !y_format.validity.RowIsValid(y_idx)) {
 			throw InvalidInputException("duckboost: model and y cannot be NULL in evaluate_agg");
 		}
-		if (!state.data->model_set) {
-			state.data->model_json = model_data[model_idx].GetString();
-			state.data->model_set = true;
+		if (!constant_model || previous != state.data) {
+			state.data->CheckModel(model_data[model_idx]);
 		}
-		if (input_count >= 4 && !state.data->options_set) {
-			state.data->options = EvalOptions::FromMap(MapVectorToOptions(inputs[3], i));
-			state.data->options_set = true;
+		if (input_count >= 4 && (!constant_options || previous != state.data)) {
+			state.data->options.Check(MapVectorToOptions(inputs[3], i));
 		}
+		previous = state.data;
 		state.data->y.push_back(y_data[y_idx]);
 		state.data->x.push_back(ReadFeatureList(inputs[2], i));
 	}
@@ -650,13 +635,9 @@ void EvaluateAggCombine(Vector &source, Vector &target, AggregateInputData &, id
 		if (!dst.data) {
 			dst.data = new EvaluateDataset();
 		}
-		if (!dst.data->model_set && src.data->model_set) {
-			dst.data->model_json = src.data->model_json;
-			dst.data->model_set = true;
-		}
-		if (!dst.data->options_set && src.data->options_set) {
-			dst.data->options = src.data->options;
-			dst.data->options_set = true;
+		dst.data->CheckModel(string_t(src.data->model_json));
+		if (src.data->options.initialized) {
+			dst.data->options.Check(src.data->options.values);
 		}
 		dst.data->y.insert(dst.data->y.end(), src.data->y.begin(), src.data->y.end());
 		dst.data->x.insert(dst.data->x.end(), src.data->x.begin(), src.data->x.end());
@@ -672,17 +653,13 @@ void EvaluateAggFinalize(Vector &state_vector, AggregateFinalizeInputData &, Vec
 	auto writer = FlatVector::Writer<double>(result, count, offset);
 	for (idx_t i = 0; i < count; i++) {
 		auto &state = *states[state_format.sel->get_index(i)];
-		if (!state.data || !state.data->model_set || state.data->y.empty()) {
+		if (!state.data || state.data->y.empty()) {
 			writer.WriteNull();
 			continue;
 		}
 		auto model = BoostModel::FromJSON(state.data->model_json);
-		auto options = state.data->options_set ? state.data->options : EvalOptions();
-		if (options.metric.empty()) {
-			options.metric = "auto";
-		}
 		SortRowsCanonically(state.data->y, state.data->x, nullptr, nullptr);
-		writer.WriteValue(EvaluateModel(model, state.data->y, state.data->x, options));
+		writer.WriteValue(EvaluateModel(model, state.data->y, state.data->x, state.data->options.parsed));
 	}
 }
 
@@ -892,10 +869,12 @@ FROM query_table(source::VARCHAR)
 )"},
 	// The split macros rank rows by a hash of the whole row mixed with the seed, so the assignment depends only on
 	// row contents and seed, not on physical row order. hash(row, seed) mixes the seed too weakly, hence the xor.
+	// Keep the source fields together so internal columns cannot shadow them. struct_insert rejects
+	// duplicate output names at bind time, even with a different case or an empty source.
 	{DEFAULT_SCHEMA, "duckboost_initial_split", {"source", nullptr}, {{"prop", "0.75"}, {"strata", "NULL"}, {"seed", "42"}, {nullptr, nullptr}}, R"(
 WITH __duckboost_hashed AS (
-	SELECT __duckboost_row.*,
-		hash(xor(hash(__duckboost_row), hash(seed::BIGINT))) AS __duckboost_hash,
+	SELECT struct_pack(*COLUMNS(*)) AS __duckboost_row,
+		hash(xor(hash(struct_pack(*COLUMNS(*))), hash(seed::BIGINT))) AS __duckboost_hash,
 		strata AS __duckboost_stratum
 	FROM query_table(source::VARCHAR) __duckboost_row
 ), __duckboost_ranked AS (
@@ -906,7 +885,7 @@ WITH __duckboost_hashed AS (
 		count(*) OVER () AS __duckboost_rows
 	FROM __duckboost_hashed
 )
-SELECT * EXCLUDE (__duckboost_hash, __duckboost_stratum, __duckboost_rank, __duckboost_size, __duckboost_strata, __duckboost_rows),
+SELECT unnest(struct_insert(__duckboost_row, split :=
 	CASE
 		WHEN prop IS NULL OR prop <= 0 OR prop >= 1
 			THEN error('duckboost_initial_split: prop must be strictly between 0 and 1')
@@ -914,13 +893,13 @@ SELECT * EXCLUDE (__duckboost_hash, __duckboost_stratum, __duckboost_rank, __duc
 			THEN error('duckboost: strata has fewer than 5 rows per value on average; bin a numeric column first, e.g. strata := ntile(4) OVER (ORDER BY price)')
 		WHEN __duckboost_rank <= round(prop * __duckboost_size) THEN 'train'
 		ELSE 'test'
-	END AS split
+	END))
 FROM __duckboost_ranked
 )"},
 	{DEFAULT_SCHEMA, "duckboost_initial_validation_split", {"source", nullptr}, {{"prop", "[0.6, 0.2]"}, {"strata", "NULL"}, {"seed", "42"}, {nullptr, nullptr}}, R"(
 WITH __duckboost_hashed AS (
-	SELECT __duckboost_row.*,
-		hash(xor(hash(__duckboost_row), hash(seed::BIGINT))) AS __duckboost_hash,
+	SELECT struct_pack(*COLUMNS(*)) AS __duckboost_row,
+		hash(xor(hash(struct_pack(*COLUMNS(*))), hash(seed::BIGINT))) AS __duckboost_hash,
 		strata AS __duckboost_stratum
 	FROM query_table(source::VARCHAR) __duckboost_row
 ), __duckboost_ranked AS (
@@ -931,24 +910,25 @@ WITH __duckboost_hashed AS (
 		count(*) OVER () AS __duckboost_rows
 	FROM __duckboost_hashed
 )
-SELECT * EXCLUDE (__duckboost_hash, __duckboost_stratum, __duckboost_rank, __duckboost_size, __duckboost_strata, __duckboost_rows),
+SELECT unnest(struct_insert(__duckboost_row, split :=
 	CASE
-		WHEN len(prop) IS DISTINCT FROM 2 OR prop[1] <= 0 OR prop[2] <= 0 OR prop[1] + prop[2] >= 1
+		WHEN len(prop) IS DISTINCT FROM 2 OR prop[1] IS NULL OR prop[2] IS NULL
+			     OR prop[1] <= 0 OR prop[2] <= 0 OR prop[1] + prop[2] >= 1
 			THEN error('duckboost_initial_validation_split: prop must be [train, validation], both > 0 and summing to less than 1; the rest is test')
 		WHEN __duckboost_strata > 1 AND __duckboost_strata * 5 > __duckboost_rows
 			THEN error('duckboost: strata has fewer than 5 rows per value on average; bin a numeric column first, e.g. strata := ntile(4) OVER (ORDER BY price)')
 		WHEN __duckboost_rank <= round(prop[1] * __duckboost_size) THEN 'train'
 		WHEN __duckboost_rank <= round((prop[1] + prop[2]) * __duckboost_size) THEN 'validation'
 		ELSE 'test'
-	END AS split
+	END))
 FROM __duckboost_ranked
 )"},
 	// Rows are dealt round-robin in (stratum, hash) order, so folds differ in size by at most one row and every
 	// stratum is spread evenly across folds.
 	{DEFAULT_SCHEMA, "duckboost_vfold", {"source", nullptr}, {{"v", "5"}, {"strata", "NULL"}, {"seed", "42"}, {nullptr, nullptr}}, R"(
 WITH __duckboost_hashed AS (
-	SELECT __duckboost_row.*,
-		hash(xor(hash(__duckboost_row), hash(seed::BIGINT))) AS __duckboost_hash,
+	SELECT struct_pack(*COLUMNS(*)) AS __duckboost_row,
+		hash(xor(hash(struct_pack(*COLUMNS(*))), hash(seed::BIGINT))) AS __duckboost_hash,
 		strata AS __duckboost_stratum
 	FROM query_table(source::VARCHAR) __duckboost_row
 ), __duckboost_ranked AS (
@@ -958,14 +938,14 @@ WITH __duckboost_hashed AS (
 		count(*) OVER () AS __duckboost_rows
 	FROM __duckboost_hashed
 )
-SELECT * EXCLUDE (__duckboost_hash, __duckboost_stratum, __duckboost_rank, __duckboost_strata, __duckboost_rows),
+SELECT unnest(struct_insert(__duckboost_row, fold :=
 	CASE
-		WHEN v IS NULL OR v < 2 OR v > __duckboost_rows
-			THEN error('duckboost_vfold: v must be at least 2 and at most the number of rows')
+		WHEN v IS NULL OR v < 2 OR v > __duckboost_rows OR v <> floor(v)
+			THEN error('duckboost_vfold: v must be at least 2, at most the number of rows and an integer')
 		WHEN __duckboost_strata > 1 AND __duckboost_strata * 5 > __duckboost_rows
 			THEN error('duckboost: strata has fewer than 5 rows per value on average; bin a numeric column first, e.g. strata := ntile(4) OVER (ORDER BY price)')
 		ELSE ((__duckboost_rank - 1) % v + 1)::INTEGER
-	END AS fold
+	END))
 FROM __duckboost_ranked
 )"},
 	{nullptr, nullptr, {nullptr}, {{nullptr, nullptr}}, nullptr}
@@ -980,9 +960,12 @@ static const DefaultMacro duckboost_scalar_macros[] = {
 	{DEFAULT_SCHEMA, "duckboost_dummy", R"((x, levels, one_hot := false) AS
 	[CASE WHEN x = __duckboost_level THEN 1.0::DOUBLE ELSE 0.0::DOUBLE END
 	 FOR __duckboost_level IN levels[CASE WHEN one_hot THEN 1 ELSE 2 END:]])"},
+	// Suffix the entire list only on a collision, so generated suffixes cannot clash with another level.
 	{DEFAULT_SCHEMA, "duckboost_dummy_names", R"((prefix, levels, one_hot := false) AS
-	[prefix || '_' || regexp_replace(__duckboost_level::VARCHAR, '[^A-Za-z0-9_]', '_', 'g')
-	 FOR __duckboost_level IN levels[CASE WHEN one_hot THEN 1 ELSE 2 END:]])"},
+	[CASE WHEN len(__duckboost_names) = list_unique([lower(n) FOR n IN __duckboost_names])
+	      THEN __duckboost_names ELSE [n || '_' || i::VARCHAR FOR n, i IN __duckboost_names] END
+	 FOR __duckboost_names IN [[prefix || '_' || regexp_replace(__duckboost_level::VARCHAR, '[^A-Za-z0-9_]', '_', 'g')
+	                            FOR __duckboost_level IN levels[CASE WHEN one_hot THEN 1 ELSE 2 END:]]]][1])"},
 	{DEFAULT_SCHEMA, "duckboost_integer", R"((x, levels) AS
 	coalesce(list_position(levels, x), 0)::DOUBLE)"},
 	{nullptr, nullptr, nullptr}
