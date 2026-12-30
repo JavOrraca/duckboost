@@ -6,10 +6,10 @@ import io
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo
 
-VERSION = "0.2.3"
+VERSION = "0.2.2.1"
 ARCHIVE = f"duckboost-plugin-{VERSION}"
-DIGEST = "f070c60aa06c4ad9c16d0b615b863f3f3ed4d8e09095a0630120a8fdd01113bd"
-TAR_DIGEST = "306e464875c8e5437750c1935e707c23b5142818d9e141b02f4056920ace22f5"
+DIGEST = "85939b532db2196495b5c0de713ad6d3e52da894b554fc6111e3e9dca4c99a12"
+TAR_DIGEST = "fd74719b4830a08b869ea7b2126f83e22e903c1f60da23c4e269f063793c52f1"
 OUTPUT = Path(__file__).resolve().parents[1] / "downloads"
 
 
