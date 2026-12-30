@@ -59,7 +59,7 @@ format:
             <li>
               <a href="vignettes/tuning.html">
                 <span class="folio" aria-hidden="true">02</span>
-                <span class="entry"><strong>Is tuning worth it?</strong><small>Compare errors in grams, tree counts and SQL sizes.</small></span>
+                <span class="entry"><strong>Tune hyperparameters in SQL</strong><small>Try your own tree counts, depths and learning rates.</small></span>
               </a>
             </li>
             <li>

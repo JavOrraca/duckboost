@@ -68,7 +68,7 @@ format:
         <li><a href="vignettes/datasets.html"><strong>One dataset, three questions</strong><span>Estimate mass, identify Gentoos or choose among three species.</span></a></li>
         <li><a href="vignettes/split-and-preprocess.html"><strong>Split rows and prepare features</strong><span>Set aside validation and test rows. Learn medians and category levels on training data, then save them with a named-column model.</span></a></li>
         <li><a href="vignettes/native-trainer.html"><strong>Work with the native trainer</strong><span>Can field measurements beat the middle weight? Test on 69 penguins and see which measurement helped most.</span></a></li>
-        <li><a href="vignettes/tuning.html"><strong>Is tuning worth it?</strong><span>Compare validation errors, tree counts and SQL sizes before you choose how much to try.</span></a></li>
+        <li><a href="vignettes/tuning.html"><strong>Tune hyperparameters in SQL</strong><span>Edit the grid, compare validation error and SQL size, then test the chosen model.</span></a></li>
         <li><a href="vignettes/grouped-models.html"><strong>Train one model per group</strong><span>Fit a body-mass model per species. Score each held-out bird with its species model and compare the predictions with the middle training weight for that species.</span></a></li>
       </ul>
     </section>

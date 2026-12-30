@@ -6,10 +6,10 @@ import io
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo
 
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 ARCHIVE = f"duckboost-plugin-{VERSION}"
-DIGEST = "934af85ad18c8c01551ac8b9e8f62ca4b1cffd505ee7b5c6ae9eddc2ab2d6721"
-TAR_DIGEST = "5de3eec5f1a213897285f6d6c8c72d9fa06a77731fcfe0e3a0f1660ef125787a"
+DIGEST = "f070c60aa06c4ad9c16d0b615b863f3f3ed4d8e09095a0630120a8fdd01113bd"
+TAR_DIGEST = "306e464875c8e5437750c1935e707c23b5142818d9e141b02f4056920ace22f5"
 OUTPUT = Path(__file__).resolve().parents[1] / "downloads"
 
 
@@ -53,18 +53,17 @@ def main():
         shared = {f"data/{name}": source.read(f"{plugin}/data/{name}")
                   for name in ("README.md", "penguins.csv")}
         cowork.update(shared)
-        workflow = source.read(f"{plugin}/skills/duckboost-export/scripts/workflow.py")
+        if shared["data/penguins.csv"] != (OUTPUT.parents[1] / "data/penguins.csv").read_bytes():
+            raise SystemExit("The plugin and walkthrough must use the same penguins CSV.")
         for topic in ("setup", "prepare", "regression", "classification", "tune", "export"):
             skill = f"duckboost-{topic}"
             prefix = f"{plugin}/skills/{skill}/"
             members = {key.removeprefix(prefix): source.read(key)
                        for key in source.namelist() if key.startswith(prefix)}
-            if "SKILL.md" not in members:
-                raise SystemExit(f"No skill instructions for {skill}")
+            if set(members) != {"SKILL.md"}:
+                raise SystemExit(f"Expected only the self-contained SQL guide for {skill}")
             cowork.update({f"skills/{skill}/{key}": value for key, value in members.items()})
             # Single-skill uploads cannot rely on sibling skills being installed.
-            if topic == "tune":
-                members["scripts/workflow.py"] = workflow
             members.update(shared)
             members["LICENSE"] = license_text
             package(skill, {f"{skill}/{key}": value for key, value in members.items()}, args.check)

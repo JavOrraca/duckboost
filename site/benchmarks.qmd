@@ -45,6 +45,8 @@ At eight threads, standard regression training dropped from 5.508 to 2.831 secon
 
 ## Reproduce the release workloads
 
+The optional benchmark runner uses Python to generate synthetic data, time the DuckDB CLI and record the results. You can [train and tune models directly in the CLI](vignettes/tuning.qmd).
+
 ```bash
 make release
 python3 scripts/native_benchmark/run.py --n-rows 200000 --seed 7 --skip-lightgbm \
