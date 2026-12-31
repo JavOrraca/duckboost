@@ -7,6 +7,7 @@ project:
   resources:
     - downloads/*.zip
     - downloads/*.tar.gz
+    - examples/tuning.sql
     - field-guide/**
     - images/duckboost-hex.svg
     - llms.txt

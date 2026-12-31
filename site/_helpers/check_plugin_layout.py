@@ -1,4 +1,4 @@
-"""Check the homepage SQL, agent prompts and rendered plugin layouts."""
+"""Check the homepage, copyable tuning SQL, scoring guide and plugin layouts."""
 
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -13,6 +13,7 @@ from playwright.sync_api import expect, sync_playwright
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _helpers.duckrun import parse_json_sets, run_sql
 from _helpers.plugin_downloads import ARCHIVE, OUTPUT, VERSION
+from _helpers.tuning import SCRIPT, STEPS
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -45,6 +46,31 @@ def check_downloads(page):
     for url in links:
         response = page.request.get(url)
         assert response.ok and response.body() == (OUTPUT / url.rsplit("/", 1)[-1]).read_bytes(), url
+
+
+def check_tuning(page, width):
+    slider = page.locator("#error-margin")
+    choice = page.locator("output[for=error-margin]")
+    expect(slider).to_be_visible()
+    expect(choice).to_contain_text("30 trees at depth 2 and rate 0.1.")
+    slider.press("Home")
+    expect(choice).to_contain_text("200 trees at depth 4 and rate 0.01.")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+    if width == 390:
+        with page.expect_download() as saved:
+            page.locator('a[download="tuning.sql"]').click()
+        assert saved.value.path().read_bytes() == SCRIPT.read_bytes()
+        blocks = page.locator("main pre.sql code").all_text_contents()
+        assert [b.strip() for b in blocks] == [s.strip() for s in STEPS]
+        # Supply a small custom grid to the actual rendered SQL. Change the
+        # selection rule and confirm it is applied before evaluating test rows.
+        sql = "\n".join(blocks).replace("[30, 60, 100, 200, 500]", "[15, 25]")
+        sql = sql.replace("[2, 3, 4, 5]", "[3]").replace("[0.01, 0.03, 0.05, 0.1]", "[0.01, 0.07]")
+        sql = sql.replace("margin_g = 5", "margin_g = 0")
+        _, count, ranked, chosen, test = parse_json_sets(run_sql(sql, json_output=True))
+        assert count == [{"models_to_fit": 4}] and len(ranked) == 4
+        assert all(chosen[0][key] == ranked[0][key] for key in ("rounds", "depth", "rate"))
+        assert test[0]["test_birds"] == 68
 
 
 def check_prompts(page, width, count):
@@ -108,7 +134,10 @@ def main():
                 page.goto(f"{base}/index.html")
                 check_workbench(page)
             page.goto(f"{base}/vignettes/tuning.html")
-            check_prompts(page, width, 1)
+            check_tuning(page, width)
+            page.goto(f"{base}/vignettes/workflow.html")
+            expect(page.locator('a[download="mass.sql"]')).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
             page.goto(f"{base}/agents.html")
             check_prompts(page, width, 2)
             first_prompt = page.locator("pre.agent-prompt").first.text_content()

@@ -1,6 +1,6 @@
 ---
-title: "Is tuning worth it?"
-description: "Compare prediction error, actual tree counts and scoring SQL sizes for Palmer penguins. Try a quick fit or compare six or eighteen combinations."
+title: "Tune hyperparameters in SQL"
+description: "Choose tree counts, depths and learning rates in the DuckDB CLI. Compare validation error and scoring SQL size, then test the selected model once."
 format:
   html:
     include-after-body:
@@ -8,74 +8,111 @@ format:
         <script defer src="../field-guide/tuning.js"></script>
 ---
 
-Would you carry a much larger SQL file to improve a weight estimate by three grams? Start with a small trial. The [plugin](../plugin.qmd) can measure that tradeoff on your own data before you commit to a longer search.
+How much accuracy would you trade for a smaller scoring query? Predict a penguin’s mass from its bill and flipper measurements, island and sex. Try **80 combinations** of tree count, depth and learning rate, or edit three lists to run your own search.
 
-```{.markdown .agent-prompt}
-Use the bundled penguins. Predict mass using bill length, bill depth, flipper length, island and sex. Show me three sample fits. How far off are they in grams? How big is each SQL file? Ask before tuning.
-```
+You only need the [DuckDB 2.0.1 CLI with duckboost](../getting-started.qmd#install-and-load). Run the blocks in order in one fresh session. To run the complete example with a fixed selection rule, [download tuning.sql](../examples/tuning.sql){download="tuning.sql"} and enter `.read tuning.sql` in the CLI from the download folder. The script reads a public CSV over HTTPS. For offline use, replace the URL with the path to the [penguins CSV](https://raw.githubusercontent.com/JavOrraca/duckboost/main/data/penguins.csv).
 
-## Start with a preview
+## Reserve the test birds
 
-The plugin sets aside 68 birds for the final test. We learn from 206 other birds and check the estimates on a separate group of 68 **validation** birds. We can use these validation results to choose a model. We keep the final test birds out of that choice.
-
-A simple guess always predicts the middle weight of the training birds. It misses by **628.3 grams** on average. That average miss is the mean absolute error, or **MAE**. Lower is better. Being 100 grams too high counts the same as being 100 grams too low.
+One row represents one bird. Two of the 344 Palmer penguins have no measured mass. Number the rows in file order, exclude those two, then shuffle the rest reproducibly into five groups. Keep these assignments unchanged for every fit.
 
 ```{python}
 #| echo: false
 #| output: asis
-from _helpers.plugin_examples import tuning_results, table, compare
-runs = tuning_results()
-table(runs["preview"])
+from _helpers.tuning import step, run_example, leaderboard, slider
+top, fits, chosen, test = run_example()
+best = top[0]
+step(1)
 ```
 
-These are **three example fits**, one per plan. The initial model has the smallest miss of the three. The 100-tree example produces a much larger scoring file and misses by a little more. The file size includes cleaning, fitted preprocessing and prediction SQL. It measures storage, not how fast the query runs.
+Groups 1–3 supply **206 training birds**. Group 4 supplies **68 validation birds** for choosing settings. Group 5 holds the other **68 birds** until the final test. For repeated customers or forecasts, [split by customer or time](split-and-preprocess.qmd#the-three-sets) instead.
 
-## Choose how much to try
+## Choose a grid {#choose-how-much-to-try}
 
-Tuning means comparing different settings. Here we change just three things.
+Each row of `grid` describes one model. Change any list to suit your problem.
 
-- **Trees** (`n_estimators`) sets how many rounds the model has to correct earlier mistakes.
-- **Depth** (`max_depth`) limits the number of questions a tree asks along a path. Extra depth lets it learn more specific rules.
-- **Learning rate** (`learning_rate`) sets how much each tree changes the estimate. Smaller steps can need more trees.
-
-| Plan | What the agent tries |
-| --- | --- |
-| Quick | Keep the initial 30 trees, depth 3 and rate 0.1. Skip the search. |
-| Balanced | Try 30, 60 and 100 trees at depths 2 and 3 with rate 0.1. Six combinations. |
-| Thorough | Add depth 4 and a second rate of 0.05. Eighteen combinations in all. |
-
-## What did the search find?
-
-For this example we ran both searches. Here is the lowest validation error in each, alongside the initial model. The winning settings can differ from the preview above.
+- **Rounds** (`n_estimators`) sets how many trees to fit for this regression.
+- **Depth** (`max_depth`) limits how many questions each tree can ask along a path.
+- **Rate** (`learning_rate`) sets how far each tree moves the prediction. A smaller step such as **0.01** often needs more rounds, so give it a chance with 200 or 500 trees.
 
 ```{python}
 #| echo: false
 #| output: asis
-compare(runs)
+step(2)
 ```
 
-The slider compares the same 18 measured fits. A margin of zero picks the lowest error. A margin of five lets you choose a smaller file if it costs at most five extra grams of average error. Moving the slider uses only the results already on this page.
+Five tree counts × four depths × four rates gives **80 fits**. For a small first run, replace the lists with `[30, 200]`, `[2, 4]` and `[0.01, 0.1]` to try eight. Check the count before fitting. Each active group buffers training rows in memory. On larger data, start with a small grid or a fixed sample of training rows.
+
+## Train one model per row of the grid
+
+The cross join pairs each setting with the same training birds. Grouping by all three settings gives `duckboost_train_raw` a separate model to fit for each combination. Each model learns numeric medians and category dictionaries from training rows alone. The `settings` macro keeps the training and refitting options identical.
+
+```{python}
+#| echo: false
+#| output: asis
+step(3)
+```
+
+## Compare validation errors {#what-did-the-search-find}
+
+Mean absolute error (MAE) is the average distance from the measured mass in grams. Lower is better. Compare each fit with always guessing the median training mass. Collecting the 68 validation birds in a list lets DuckDB score them together for each model.
+
+```{python}
+#| echo: false
+#| output: asis
+step(4)
+leaderboard(top)
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(f"""The median guess missed by **{best['baseline_mae_g']:.1f} g** on average.
+The lowest validation error was **{best['mae_g']:.1f} g** with {best['trees']} trees,
+depth {best['depth']} and rate {best['rate']}. That model’s scoring query takes
+**{best['sql_bytes']:,} bytes**. The byte count measures the UTF-8 SQL including
+fitted preprocessing and the ID column. It tells you the space needed to store it. Measure execution time separately.""")
+```
+
+Only the top five appear above. Use `FROM results ORDER BY mae;` to see every fit. The slider explores the same validation results without fitting again. Moving it leaves the SQL below unchanged.
+
+```{python}
+#| echo: false
+#| output: asis
+slider(fits)
+```
+
+## Decide before testing
+
+For this example, accept up to five extra grams of average error to get a shorter query. Set `margin_g` to **0** for the lowest error, or choose a margin in your own units. Compare unrounded values so that rounding cannot change the winner.
+
+```{python}
+#| echo: false
+#| output: asis
+step(5)
+print(f"""With a 5 g margin we chose **{chosen['trees']} trees, depth {chosen['depth']}
+and rate {chosen['rate']}**. The average miss was **{chosen['mae_g']:.1f} g**.
+The query took **{chosen['sql_bytes']:,} bytes**, about
+{100 * (1 - chosen['sql_bytes'] / best['sql_bytes']):.0f}% less space than the lowest-error fit.""")
+```
+
+With just 68 validation birds, small differences could come down to the split. For a closer comparison, [repeat the search across training folds](split-and-preprocess.qmd#cross-validation-folds) and learn preprocessing again in each fold. Keep the test birds out of that decision.
+
+## Refit and test once
+
+Once the choice is final, train again on all **274 development birds**. Recompute the median baseline on those same birds. Test both on group 5 once.
+
+```{python}
+#| echo: false
+#| output: asis
+step(6)
+print(f"""On **{test['test_birds']} test birds**, the model missed by **{test['test_mae_g']:.1f} g**
+on average. The median guess missed by **{test['baseline_mae_g']:.1f} g**.
+These results describe this sample. A different grid or split can change both the settings and the errors.""")
+```
+
+Keep this session open to [save the fitted model as one scoring query](workflow.qmd). The refit learns from more birds, so measure the final SQL size again.
 
 ## Try it on your own data
 
-The plugin can guide you through this in conversation. If you prefer the command line, extract the [plugin ZIP](../downloads/duckboost-plugin-0.2.2.zip) and run this from its `plugins/duckboost` folder. Use Python 3.10+ and the [DuckDB 2.0.1 CLI with duckboost](../getting-started.qmd). Change `preview` to the plan you choose.
-
-```sh
-python3 skills/duckboost-tune/scripts/tune.py data/penguins.csv \
-  --target body_mass_g --numeric bill_length_mm bill_depth_mm flipper_length_mm \
-  --categorical island sex --plan preview
-```
-
-To follow the [scoring example](workflow.qmd), rerun the command with `--plan balanced > pilot.json` in place of `--plan preview`. Use a fresh filename. The report includes the CSV fingerprint, column names, cleaning rules, split counts and settings for each fit. Keep it private. If your incoming ID has a different name, use the same `--id` in tuning and export.
-
-For a yes/no question, define what “yes” means. This command estimates the probability of a Gentoo. **Brier score** measures the average squared gap between each probability and the actual 0 or 1 outcome. Lower is better. Check missed Gentoos and false alarms too. Choose the decision threshold on validation data.
-
-```sh
-python3 skills/duckboost-tune/scripts/tune.py data/penguins.csv \
-  --target species --positive Gentoo --threshold 0.5 \
-  --numeric bill_length_mm bill_depth_mm flipper_length_mm --plan balanced
-```
-
-Use a fixed CSV of independent rows. The pilot samples up to 2,000 training and 1,000 validation rows in a repeatable random order. It still scans the input for each candidate. On small files like this one it uses all eligible rows. For repeated individuals or time series, use [group or time splits](split-and-preprocess.qmd) in SQL. For small differences, repeat the comparison on multiple training folds before deciding.
-
-When the settings are fixed, [save one scoring query](workflow.qmd). Test once on the untouched birds and report the actual error and file size. A trial on fewer rows can only estimate both.
+Replace the input, target and feature names in the first block. Use a stable row identifier if the file can change order. Verify every feature will be available when you make the prediction. For a [binary outcome](datasets.qmd#binary-gentoo), label the positive class 1, train with `'task':'binary'` and compare average squared probability error (Brier score) against the training share of positives. Choose any decision threshold on validation rows before testing.

@@ -12,7 +12,7 @@ Check my DuckDB setup, then try the two penguin examples.
 How far off are the weight estimates? How many Gentoos did we miss?
 ```
 
-In this checkout say `Read AGENTS.md`. The [guide](AGENTS.md) uses the [bundled penguins CSV](data/penguins.csv) and works with duckboost 0.1.1 or later. The [optional plugin](https://github.com/JavOrraca/duckboost-plugin) provides six skills for setup, data preparation, regression, classification, tuning and SQL export. [Install them in ChatGPT, Claude Cowork, Claude Code or Codex](https://javorraca.github.io/duckboost/plugin.html).
+In this checkout say `Read AGENTS.md`. The [guide](AGENTS.md) uses the [bundled penguins CSV](data/penguins.csv) and works with duckboost 0.1.1 or later. The [optional plugin](https://github.com/JavOrraca/duckboost-plugin) provides six skills with instructions and SQL for setup, data preparation, regression, classification, tuning and export. You can run the examples directly in the DuckDB CLI. [Install them in ChatGPT, Claude Cowork, Claude Code or Codex](https://javorraca.github.io/duckboost/plugin.html).
 
 Since 0.2.0 you can also read the installed guide offline. Version 0.2.1 includes the penguin walkthrough. Use the CLI command below for the full text. The CSV is separate.
 
@@ -66,7 +66,7 @@ Mean absolute error (MAE) is the average miss in grams. **Lower is better.** Alw
 
 - [Identify Gentoos or predict all three species](https://javorraca.github.io/duckboost/vignettes/datasets.html) with the same measurements.
 - [Prepare raw columns](https://javorraca.github.io/duckboost/vignettes/split-and-preprocess.html) and save training medians and category dictionaries with the model.
-- [Compare settings](https://javorraca.github.io/duckboost/vignettes/tuning.html) on a separate validation sample. See the error, actual tree count and exported SQL size together.
+- [Tune hyperparameters in SQL](https://javorraca.github.io/duckboost/vignettes/tuning.html). Edit the tree counts, depths and learning rates, then compare validation error, fitted trees and scoring SQL size.
 - [Save one SQL file](https://javorraca.github.io/duckboost/vignettes/workflow.html) to clean and score the next batch without installing duckboost there.
 - [Estimate a range of weights](https://javorraca.github.io/duckboost/vignettes/prediction-intervals.html#matched-coverage) with three quantile fits and separate calibration rows. See the [standalone SQL](site/examples/interval-widths.sql).
 - [Classify support tickets](https://javorraca.github.io/duckboost/vignettes/support-tickets-text.html) with quackformers and duckboost.

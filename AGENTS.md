@@ -43,7 +43,7 @@ model JSON). Check `duckboost_build_info()` for custom builds. DuckDB CLI
 list `duckboost_agent_guide` use
 `duckdb -bail -list -noheader -c 'LOAD duckboost; SELECT duckboost_agent_guide();'`.
 Keep model JSON and generated SQL in DuckDB or fetch the entire value via a client.
-In DuckDB Python 2.0.1, use `con.sql("SELECT duckboost_agent_guide()").fetchall()[0][0]`
+If you already use the optional DuckDB Python 2.0.1 client, use `con.sql("SELECT duckboost_agent_guide()").fetchall()[0][0]`
 for the full scalar. Relations lack `fetchone()`. When using `con.execute(...)`,
 finish consuming the result before issuing another query on that connection.
 
@@ -51,8 +51,9 @@ finish consuming the result before issuing another query on that connection.
 
 This guide works on its own. The [duckboost-plugin repository](https://github.com/JavOrraca/duckboost-plugin)
 is the source for six skills covering setup, data preparation, regression,
-classification, tuning and SQL export. The skills run in the agent's app.
-DuckDB and its duckboost extension are separate installs.
+classification, tuning and SQL export. The skills give the agent instructions
+and DuckDB SQL to run or share. Training, tuning and export work in the
+DuckDB CLI alone. DuckDB and its duckboost extension are separate installs.
 
 Only install skills when requested. Check which app the user runs and what
 is already installed. Skip the marketplace step if `duckboost-tools` is present.
@@ -216,8 +217,10 @@ FROM scored;
   counts and UTF-8 scoring SQL bytes for each fit. Explain smaller errors and
   file sizes. Change only tree count, maximum depth and learning rate. A
   larger search can do worse. See the [tuning guide](https://javorraca.github.io/duckboost/vignettes/tuning.html).
-  With the plugin helpers, save the chosen validation report privately and
-  use `--pilot-report` to check the data and settings before final export.
+  Build a grid in SQL with `CROSS JOIN` over three editable lists and group
+  by all three settings. Include slower rates such as 0.01 with enough
+  boosting rounds. Record the selected settings and verify the snapshot,
+  split, cleaning and feature order before refitting and testing once.
 - **Split** independent rows with `duckboost_initial_validation_split` or
   `duckboost_vfold`. Preserve time or group boundaries for dependent rows.
   Remove old `split` or `fold` assignments before creating fresh ones.

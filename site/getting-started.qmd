@@ -104,7 +104,7 @@ On these birds the average miss fell from **709 g to 256 g**. A different group 
 ## Next steps
 
 - [Identify a Gentoo](vignettes/datasets.qmd) using the same measurements.
-- [Compare tree counts and SQL sizes](vignettes/tuning.qmd) before committing to a larger model.
+- [Tune tree count, depth and learning rate in SQL](vignettes/tuning.qmd) before committing to a larger model.
 - [Save a scoring workflow](vignettes/workflow.qmd) for the next batch.
 - [Estimate a range of possible weights](vignettes/prediction-intervals.qmd) and check how often it contains the true mass.
 

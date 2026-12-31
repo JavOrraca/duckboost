@@ -23,7 +23,7 @@ If the data already lives in DuckDB, you can also [train a first model in SQL](g
 | Retraining as a pipeline step | `CREATE TABLE models AS SELECT duckboost_train(...)` in the same scheduled SQL that builds features. |
 | Estimating a range of weights | [Compare prediction intervals](vignettes/prediction-intervals.qmd#matched-coverage) to see how wide each range must be to cover the same share of penguins. |
 | One model per group | `GROUP BY` trains a separate model per store, region or segment. See the [comparison with a species median](vignettes/grouped-models.qmd). |
-| Hyperparameter search in SQL | [Compare tuning plans](vignettes/tuning.qmd) by validation error, tree count and file size. |
+| Hyperparameter search in SQL | [Choose a grid of tree counts, depths and learning rates](vignettes/tuning.qmd). Compare validation error and SQL size. |
 | Models as data | Models are JSON strings in ordinary tables — versioned, diffed, joined, audited with SQL. |
 | Quick baselines during exploration | A few lines of SQL give a boosted-tree baseline and holdout metrics. |
 | Teaching and reproducible examples | The native trainer is deterministic and dependency-free. |
